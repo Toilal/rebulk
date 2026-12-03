@@ -187,14 +187,19 @@ jobs:
         run: uv sync --group dev
 
       - name: Bump version
+        id: version
         run: uv run semantic-release version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Commits that call for no version (docs, chore…) reach main with nothing to
+      # publish: PyPI refuses a version it already has.
       - name: Upload to PyPI
+        if: steps.version.outputs.released == 'true'
         run: uv publish --trusted-publishing always
 
       - name: Publish release
+        if: steps.version.outputs.released == 'true'
         run: uv run semantic-release publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
