@@ -1,4 +1,4 @@
-<img src="https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/assets/logo.svg" alt="Rebulk logo" height="32"> ReBulk
+<img src="https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/assets/logo.svg" alt="Rebulk logo" height="32" align="absmiddle"> ReBulk
 =============================================================================================================
 
 [![Latest Version](https://img.shields.io/pypi/v/rebulk.svg)](https://pypi.python.org/pypi/rebulk)
