@@ -1,3 +1,7 @@
+---
+description: "Reference of the public symbols exported by the rebulk package: Rebulk, Key, Rule, CustomRule, consequences, default processors, constants and other useful modules."
+---
+
 # API reference
 
 This page lists the public symbols exported from the `rebulk` package (its `__all__`).

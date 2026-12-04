@@ -1,3 +1,8 @@
+---
+title: "Advanced string matching in Python with patterns and rules"
+description: "Rebulk is a Python library for advanced string matching: declare string, regex and functional patterns in bulk with a fluent API, chain them, and post-process matches with a rule engine."
+---
+
 # Rebulk
 
 [![Latest Version](https://img.shields.io/pypi/v/rebulk.svg)](https://pypi.python.org/pypi/rebulk)

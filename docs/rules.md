@@ -1,3 +1,7 @@
+---
+description: "Write Rebulk rules to filter, rename, tag or append matches, use markers and built-in consequences, order rules by priority and dependency, and configure default processors."
+---
+
 # Rules & processors
 
 Rules are a convenient, readable way to implement advanced conditional logic across

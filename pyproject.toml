@@ -23,7 +23,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/Toilal/rebulk/"
+Homepage = "https://toilal.github.io/rebulk/"
+Documentation = "https://toilal.github.io/rebulk/"
+Repository = "https://github.com/Toilal/rebulk"
 
 [project.optional-dependencies]
 # `regex` backend, enabled at runtime via REBULK_REGEX_ENABLED=1 (see rebulk/remodule.py)
@@ -115,4 +117,4 @@ module = ["regex.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-addopts = "--ignore=build --doctest-modules --doctest-glob='README.md'"
+addopts = "--ignore=build --ignore=scripts --doctest-modules --doctest-glob='README.md'"

@@ -24,6 +24,7 @@ jobs:
           enable-cache: true
 
       - run: uv run --only-group docs zensical build --strict
+      - run: uv run --only-group docs python scripts/build_llms_full.py
 
       # GitHub Pages would otherwise run Jekyll on the static site; disable it.
 

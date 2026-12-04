@@ -1,3 +1,7 @@
+---
+description: "Build a Rebulk matcher, declare string, regex, functional and chain patterns, tune pattern options, and read back Match and Matches results, including typed retrieval."
+---
+
 # Usage
 
 This page covers building a `Rebulk`, declaring the three pattern types, tuning pattern
