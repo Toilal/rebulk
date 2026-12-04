@@ -15,6 +15,7 @@ nav = [
 ]
 
 [project.theme]
+custom_dir = "overrides"
 language = "en"
 features = [
     "announce.dismiss",

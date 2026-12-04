@@ -19,16 +19,17 @@ Requirements: Python 3.10 to 3.14, no runtime dependencies. The package is fully
 
 ## Docs
 
-- [README](https://raw.githubusercontent.com/Toilal/rebulk/develop/README.md): overview, install, first example
-- [Home](https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/index.md): features, installation (with the `regex` backend), quickstart
-- [Usage](https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/usage.md): building and nesting a `Rebulk`, string / regex / functional / chain patterns, pattern options, `Match` and `Matches`, typed retrieval with `Key` and `Matches.to(...)`
-- [Rules & processors](https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/rules.md): markers, writing a `Rule`, built-in consequences, priority and dependencies, default processors (`ConflictSolver`, `PrivateRemover`)
-- [API reference](https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/api.md): public symbols exported by the `rebulk` package and other useful modules
+- [README](https://raw.githubusercontent.com/Toilal/rebulk/main/README.md): overview, install, first example
+- [Home](https://raw.githubusercontent.com/Toilal/rebulk/main/docs/index.md): features, installation (with the `regex` backend), quickstart
+- [Usage](https://raw.githubusercontent.com/Toilal/rebulk/main/docs/usage.md): building and nesting a `Rebulk`, string / regex / functional / chain patterns, pattern options, `Match` and `Matches`, typed retrieval with `Key` and `Matches.to(...)`
+- [Rules & processors](https://raw.githubusercontent.com/Toilal/rebulk/main/docs/rules.md): markers, writing a `Rule`, built-in consequences, priority and dependencies, default processors (`ConflictSolver`, `PrivateRemover`)
+- [API reference](https://raw.githubusercontent.com/Toilal/rebulk/main/docs/api.md): public symbols exported by the `rebulk` package and other useful modules
+- [Full documentation](https://toilal.github.io/rebulk/llms-full.txt): Home, Usage, Rules & processors and API reference in one Markdown file
 
 ## Optional
 
 - [Releases](https://github.com/Toilal/rebulk/releases): release notes for every version
-- [Changelog](https://raw.githubusercontent.com/Toilal/rebulk/develop/CHANGELOG.md): history up to v3.3.0
-- [Source code](https://github.com/Toilal/rebulk/tree/develop)
+- [Changelog](https://raw.githubusercontent.com/Toilal/rebulk/main/CHANGELOG.md): history up to v3.3.0
+- [Source code](https://github.com/Toilal/rebulk/tree/main)
 - [PyPI package](https://pypi.org/project/rebulk/)
 - [HTML documentation](https://toilal.github.io/rebulk/)
