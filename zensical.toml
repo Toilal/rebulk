@@ -16,6 +16,8 @@ nav = [
 
 [project.theme]
 custom_dir = "overrides"
+logo = "assets/logo.svg"
+favicon = "assets/favicon.png"
 language = "en"
 features = [
     "announce.dismiss",
