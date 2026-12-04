@@ -117,4 +117,4 @@ module = ["regex.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-addopts = "--ignore=build --doctest-modules --doctest-glob='README.md'"
+addopts = "--ignore=build --ignore=scripts --doctest-modules --doctest-glob='README.md'"
