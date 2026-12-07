@@ -1,5 +1,5 @@
-ReBulk
-======
+<img src="https://raw.githubusercontent.com/Toilal/rebulk/develop/docs/assets/logo.svg" alt="Rebulk logo" height="32" align="absmiddle"> ReBulk
+=============================================================================================================
 
 [![Latest Version](https://img.shields.io/pypi/v/rebulk.svg)](https://pypi.python.org/pypi/rebulk)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Toilal/rebulk/blob/develop/LICENSE)
