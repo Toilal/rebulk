@@ -21,7 +21,8 @@ from rebulk.test.default_rules_module import (
 )
 
 from ..match import Match, Matches
-from ..rules import Rule, Rules
+from ..rebulk import Rebulk
+from ..rules import AppendTags, Rule, Rules
 from . import rules_module as rm
 from .rules_module import Rule0, Rule1, Rule1Disabled, Rule2, Rule3
 
@@ -228,6 +229,27 @@ class TestDefaultRules:
 
         assert len(matches.named("tags")) == 1
         assert matches.named("tags")[0].tags == ["other", "new-tag"]
+
+    def test_append_tags_keeps_sibling_matches_indexed(self) -> None:
+        class TagFirstWord(Rule):
+            consequence = AppendTags(["first"])
+
+            def when(self, matches: Matches, context: dict[str, Any] | None) -> Any:
+                return matches.tagged("word", lambda match: match.value == "a", index=0)
+
+        tags = ["word"]
+        rebulk = Rebulk().string("a", "b", "c", tags=tags).rules(TagFirstWord)
+        matches = rebulk.matches("a b c")
+
+        first = matches.tagged("first")
+        assert [match.value for match in first] == ["a"]
+        assert {match.value: match.tags for match in matches} == {"a": ["word", "first"], "b": ["word"], "c": ["word"]}
+        assert tags == ["word"]
+
+        for match in list(matches):
+            matches.remove(match)
+        assert not matches.tagged("word")
+        assert not matches.tagged("first")
 
     def test_remove_tags(self) -> None:
         rules = Rules(RuleRemoveTags0)
