@@ -12,6 +12,19 @@ from typing import Any, TypeVar
 _T = TypeVar("_T")
 
 
+def _lower(string: str) -> str:
+    """
+    Lowercase a string without changing its length, so that an index in the result is
+    the same index in the string.
+
+    'İ' is the only character whose lowercase form is longer; it becomes 'i', as with re.IGNORECASE.
+    """
+    lowered = string.lower()
+    if len(lowered) != len(string):
+        return string.replace("İ", "i").lower()
+    return lowered
+
+
 def find_all(
     string: str,
     sub: str,
@@ -60,8 +73,8 @@ def find_all(
     if sub == "":
         return
     if ignore_case:
-        sub = sub.lower()
-        string = string.lower()
+        sub = _lower(sub)
+        string = _lower(string)
     while True:
         start = string.find(sub, start, end)
         if start == -1:
