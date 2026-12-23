@@ -136,8 +136,9 @@ its whole subtree, and a rebulk reachable through several parents is only collec
 
 String patterns are based on
 [`str.find`](https://docs.python.org/3/library/stdtypes.html#str.find), but return every
-occurrence in the string. `ignore_case` can be enabled to match regardless of case. An empty
-string matches nothing.
+occurrence in the string. `ignore_case` can be enabled to match regardless of case; the
+Turkish `İ` then matches `i`, and the Greek `Σ`, `σ` and `ς` match each other, as with
+`re.IGNORECASE`. An empty string matches nothing.
 
 ```python
 >>> Rebulk().string('la').matches("lalalilala")
