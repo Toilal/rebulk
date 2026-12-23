@@ -596,3 +596,19 @@ def test_rebulk_nested_shared_and_cyclic_rebulks_visited_once() -> None:
 
     assert len(rebulk.effective_patterns()) == 1
     assert len(rebulk.matches("The quick brown fox")) == 1
+
+
+def test_empty_string_pattern_matches_nothing() -> None:
+    assert len(Rebulk().string("").matches("abc")) == 0
+
+
+def test_empty_string_pattern_among_others() -> None:
+    rebulk = Rebulk().string("", "quick").string("").regex("f.x").string("LAZY", ignore_case=True)
+
+    matches = rebulk.matches("The quick brown fox jumps over the lazy dog")
+
+    assert [(match.span, match.value) for match in matches] == [
+        ((4, 9), "quick"),
+        ((16, 19), "fox"),
+        ((35, 39), "lazy"),
+    ]

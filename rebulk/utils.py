@@ -45,6 +45,11 @@ def find_all(
     ... 60))
     [51]
 
+    An empty substring is found nowhere.
+
+    >>> list(find_all('The quick brown fox jumps over the lazy dog', ''))
+    []
+
     :param string: the input string
     :type string: str
     :param sub: the substring
@@ -52,6 +57,8 @@ def find_all(
     :return: all indices in the input string
     :rtype: __generator[str]
     """
+    if not sub:
+        return
     if ignore_case:
         sub = sub.lower()
         string = string.lower()
