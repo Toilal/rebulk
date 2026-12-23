@@ -3,4 +3,4 @@
 Version module
 """
 
-__version__ = "6.0.4"
+__version__ = "6.0.5"
