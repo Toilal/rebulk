@@ -1,6 +1,8 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001
 from __future__ import annotations
 
+import sys
 from itertools import islice
 from typing import Any
 
@@ -40,6 +42,65 @@ def test_find_all_positions(
     sub: str, start: int | None, end: int | None, ignore_case: bool, expected: list[int]
 ) -> None:
     assert list(find_all("ababABab", sub, start, end, ignore_case)) == expected
+
+
+@pytest.mark.parametrize(
+    ("string", "sub", "start", "end", "expected"),
+    [
+        ("İabc", "abc", None, None, [1]),
+        ("İİabcİabc", "ABC", None, None, [2, 6]),
+        ("İabcabc", "abc", 1, None, [1, 4]),
+        ("İabcabc", "abc", 2, None, [4]),
+        ("İabcabc", "abc", None, 4, [1]),
+        ("İabcabc", "abc", None, 3, []),
+        ("İİabc", "abc", -3, None, [2]),
+        ("İ i I", "i", None, None, [0, 2, 4]),
+        ("İ i I", "I", None, None, [0, 2, 4]),
+        ("İ i I", "İ", None, None, [0, 2, 4]),
+        ("i I", "İ", None, None, [0, 2]),
+        ("İstanbul", "istanbul", None, None, [0]),
+        ("ISTANBUL", "İstanbul", None, None, [0]),
+        ("i\u0307", "İ", None, None, [0]),
+        ("İ", "i\u0307", None, None, []),
+    ],
+)
+def test_find_all_ignore_case_dotted_i(
+    string: str, sub: str, start: int | None, end: int | None, expected: list[int]
+) -> None:
+    assert list(find_all(string, sub, start, end, ignore_case=True)) == expected
+
+
+@pytest.mark.parametrize(("sub", "expected"), [("İ", [0]), ("i", [2]), ("I", [4])])
+def test_find_all_dotted_i_with_case(sub: str, expected: list[int]) -> None:
+    assert list(find_all("İ i I", sub)) == expected
+
+
+@pytest.mark.parametrize(
+    ("string", "sub", "expected"),
+    [
+        ("ΑΣΑ", "ΑΣ", [0]),
+        ("ασα", "ΑΣ", [0]),
+        ("ΟΔΟΣ", "οδοσ", [0]),
+        ("ΟΔΟΣ", "οδος", [0]),
+        ("οδος", "ΟΔΟΣ", [0]),
+        ("ΟΔΟΣ.ΑΒ ΟΔΟΣ", "ΟΔΟΣ", [0, 8]),
+        ("Σσς ΑΣ", "Σ", [0, 1, 2, 5]),
+        ("Σσς ΑΣ", "σ", [0, 1, 2, 5]),
+        ("Σσς ΑΣ", "ς", [0, 1, 2, 5]),
+        ("İ ΟΔΟΣ.ΑΒ", "ΟΔΟΣ", [2]),
+    ],
+)
+def test_find_all_ignore_case_sigma(string: str, sub: str, expected: list[int]) -> None:
+    assert list(find_all(string, sub, ignore_case=True)) == expected
+
+
+@pytest.mark.parametrize(("sub", "expected"), [("Σ", [0]), ("σ", [1]), ("ς", [2])])
+def test_find_all_sigma_with_case(sub: str, expected: list[int]) -> None:
+    assert list(find_all("Σσς", sub)) == expected
+
+
+def test_only_dotted_i_changes_length_when_lowercased() -> None:
+    assert [char for char in map(chr, range(sys.maxunicode + 1)) if len(char.lower()) != 1] == ["İ"]
 
 
 def test_extend_safe_hashable() -> None:

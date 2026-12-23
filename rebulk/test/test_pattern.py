@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001
 
 from __future__ import annotations
 
@@ -47,6 +48,24 @@ class TestStringPattern:
         matches = cast("list[Match]", list(pattern.matches(self.input_string)))
         assert len(matches) == 1
         assert matches[0].value == "Celtic"
+
+    @pytest.mark.parametrize(
+        ("input_string", "searched", "span", "value"),
+        [
+            ("İabc", "ABC", (1, 4), "abc"),
+            ("Visit İstanbul now", "istanbul", (6, 14), "İstanbul"),
+            ("Visit İstanbul now", "NOW", (15, 18), "now"),
+            ("Visit Istanbul now", "İstanbul", (6, 14), "Istanbul"),
+            ("Η ΟΔΟΣ.ΑΒ", "ΟΔΟΣ", (2, 6), "ΟΔΟΣ"),
+        ],
+    )
+    def test_ignore_case_special_letters(
+        self, input_string: str, searched: str, span: tuple[int, int], value: str
+    ) -> None:
+        pattern = StringPattern(searched, ignore_case=True)
+
+        matches = cast("list[Match]", list(pattern.matches(input_string)))
+        assert [(match.span, match.value) for match in matches] == [(span, value)]
 
     def test_private_names(self) -> None:
         pattern = StringPattern("celtic", name="test", private_names=["test"], ignore_case=True)
