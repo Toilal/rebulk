@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001
 
 from __future__ import annotations
 
@@ -55,9 +56,12 @@ class TestStringPattern:
             ("Visit İstanbul now", "istanbul", (6, 14), "İstanbul"),
             ("Visit İstanbul now", "NOW", (15, 18), "now"),
             ("Visit Istanbul now", "İstanbul", (6, 14), "Istanbul"),
+            ("Η ΟΔΟΣ.ΑΒ", "ΟΔΟΣ", (2, 6), "ΟΔΟΣ"),
         ],
     )
-    def test_ignore_case_dotted_i(self, input_string: str, searched: str, span: tuple[int, int], value: str) -> None:
+    def test_ignore_case_special_letters(
+        self, input_string: str, searched: str, span: tuple[int, int], value: str
+    ) -> None:
         pattern = StringPattern(searched, ignore_case=True)
 
         matches = cast("list[Match]", list(pattern.matches(input_string)))

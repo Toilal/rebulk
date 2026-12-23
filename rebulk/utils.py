@@ -75,6 +75,10 @@ def find_all(
     if ignore_case:
         sub = _lower(sub)
         string = _lower(string)
+        if not sub.isascii():
+            # str.lower() gives a capital sigma its final form at the end of a word only.
+            sub = sub.replace("ς", "σ")  # noqa: RUF001
+            string = string.replace("ς", "σ")  # noqa: RUF001
     while True:
         start = string.find(sub, start, end)
         if start == -1:

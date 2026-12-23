@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# ruff: noqa: RUF001
 from __future__ import annotations
 
 import sys
@@ -72,6 +73,30 @@ def test_find_all_ignore_case_dotted_i(
 @pytest.mark.parametrize(("sub", "expected"), [("İ", [0]), ("i", [2]), ("I", [4])])
 def test_find_all_dotted_i_with_case(sub: str, expected: list[int]) -> None:
     assert list(find_all("İ i I", sub)) == expected
+
+
+@pytest.mark.parametrize(
+    ("string", "sub", "expected"),
+    [
+        ("ΑΣΑ", "ΑΣ", [0]),
+        ("ασα", "ΑΣ", [0]),
+        ("ΟΔΟΣ", "οδοσ", [0]),
+        ("ΟΔΟΣ", "οδος", [0]),
+        ("οδος", "ΟΔΟΣ", [0]),
+        ("ΟΔΟΣ.ΑΒ ΟΔΟΣ", "ΟΔΟΣ", [0, 8]),
+        ("Σσς ΑΣ", "Σ", [0, 1, 2, 5]),
+        ("Σσς ΑΣ", "σ", [0, 1, 2, 5]),
+        ("Σσς ΑΣ", "ς", [0, 1, 2, 5]),
+        ("İ ΟΔΟΣ.ΑΒ", "ΟΔΟΣ", [2]),
+    ],
+)
+def test_find_all_ignore_case_sigma(string: str, sub: str, expected: list[int]) -> None:
+    assert list(find_all(string, sub, ignore_case=True)) == expected
+
+
+@pytest.mark.parametrize(("sub", "expected"), [("Σ", [0]), ("σ", [1]), ("ς", [2])])
+def test_find_all_sigma_with_case(sub: str, expected: list[int]) -> None:
+    assert list(find_all("Σσς", sub)) == expected
 
 
 def test_only_dotted_i_changes_length_when_lowercased() -> None:
