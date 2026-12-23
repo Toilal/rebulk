@@ -57,7 +57,7 @@ def find_all(
     :return: all indices in the input string
     :rtype: __generator[str]
     """
-    if not sub:
+    if sub == "":
         return
     if ignore_case:
         sub = sub.lower()

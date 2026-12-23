@@ -16,6 +16,13 @@ def test_find_all_empty_sub(string: str, start: int | None, end: int | None, ign
     assert list(islice(find_all(string, "", start, end, ignore_case), 5)) == []
 
 
+@pytest.mark.parametrize("ignore_case", [False, True])
+@pytest.mark.parametrize("sub", [None, 0, False])
+def test_find_all_falsy_non_string_sub(sub: Any, ignore_case: bool) -> None:
+    with pytest.raises((TypeError, AttributeError)):
+        next(find_all("abc", sub, ignore_case=ignore_case))
+
+
 @pytest.mark.parametrize(
     ("sub", "start", "end", "ignore_case", "expected"),
     [
