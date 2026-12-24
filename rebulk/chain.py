@@ -84,8 +84,6 @@ class Chain(Pattern):
                     valid_chain = False
                     if current_chain_matches:
                         offset = next_position(current_chain_matches[0])
-                    # A validator may empty the matches: the next attempt still has to start further.
-                    offset = max(offset, attempt_start + 1)
                     break
             if not chain_found:
                 break
@@ -93,6 +91,8 @@ class Chain(Pattern):
                 for match, position in unseen_positions:
                     match._chain_position = match.end, position
                 yield self._build_chain_match(current_chain_matches, input_string)
+            # A validator may move the end of a match back: the next attempt still has to start further.
+            offset = max(offset, attempt_start + 1)
 
     def _to_next_chain_part(
         self,
@@ -286,8 +286,14 @@ class ChainPart(BasePattern):
         else:
             matches, raw_matches = self._leading_matches(input_string, start, context)
 
-        matches = self._truncate_repeater(matches, input_string, start)
-        raw_matches = self._truncate_repeater(raw_matches, input_string, start)
+        # Emptied matches are missing from the matches, but their text is no gap between the other ones.
+        emptied = {
+            match.raw_start: next_position(match)
+            for match in (raw_match.initiator for raw_match in raw_matches)
+            if match.raw_end <= match.raw_start < next_position(match)
+        }
+        matches = self._truncate_repeater(matches, input_string, start, emptied)
+        raw_matches = self._truncate_repeater(raw_matches, input_string, start, emptied)
 
         self._validate_repeater(raw_matches)
 
@@ -331,19 +337,23 @@ class ChainPart(BasePattern):
             previous_end = next_position(match.initiator)
         return matches, raw_matches
 
-    def _truncate_repeater(self, matches: list[Match], input_string: str, start: int) -> list[Match]:
+    def _truncate_repeater(
+        self, matches: list[Match], input_string: str, start: int, emptied: dict[int, int]
+    ) -> list[Match]:
+        def is_gap(position: int, following: Match) -> bool:
+            while position in emptied:
+                position = emptied[position]
+            return position < following.initiator.raw_start
+
         if not matches:
             return matches
 
-        if not self._is_chain_start:
-            separator = input_string[start : matches[0].initiator.raw_start]
-            if separator:
-                return []
+        if not self._is_chain_start and is_gap(start, matches[0]):
+            return []
 
         j = 1
         for i in range(len(matches) - 1):
-            separator = input_string[next_position(matches[i].initiator) : matches[i + 1].initiator.raw_start]
-            if separator:
+            if is_gap(next_position(matches[i].initiator), matches[i + 1]):
                 break
             j += 1
         truncated = matches[:j]
