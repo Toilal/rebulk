@@ -131,7 +131,8 @@ for the `Match`, and may yield multiple matches.
 
 Chain patterns are ordered compositions of string, functional and regex patterns. A
 `repeater` sets repetition on each chain part, similar to regex quantifiers (`1`, `?`,
-`*`, `+`, `{n,m}`). Build a chain with `chain()`, add parts, then `close()` it.
+`*`, `+`, `{n}`, `{n,}`, `{,m}`, `{n,m}`). Build a chain with `chain()`, add parts, then
+`close()` it.
 
 ```python
 >>> r = Rebulk().regex_defaults(flags=re.IGNORECASE)\
