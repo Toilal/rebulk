@@ -427,6 +427,26 @@ def test_matches_7() -> None:
     matches[1].value = 5
 
 
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        ("12 3x", []),
+        ("12 34x", [((3, 6), "34x")]),
+        ("123x", [((1, 4), "23x")]),
+        ("1234x 5 67x", [((2, 5), "34x"), ((8, 11), "67x")]),
+    ],
+)
+def test_chain_retried_after_its_first_match(input_string: str, expected: list[tuple[tuple[int, int], str]]) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", name="digit").regex(r"\d", name="digit").string("x", name="end")
+
+    matches = rebulk.matches(input_string)
+
+    assert [(match.span, match.raw) for match in matches] == expected
+    for match in matches:
+        assert "".join(child.raw or "" for child in match.children) == match.raw
+
+
 def test_chain_breaker() -> None:
     def chain_breaker(matches: Matches) -> bool:
         seasons = matches.named("season")
