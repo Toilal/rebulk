@@ -824,6 +824,23 @@ def test_chain_part_uses_an_overridden_match(pattern_class: type[RePattern]) -> 
     assert (whole.raw_start, whole.raw_end) == (2, 3)
 
 
+class _FlatPattern(RePattern):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):
+            yield match
+            yield from match.children
+
+
+def test_chain_part_match_yielded_with_its_parent_and_alone() -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("ab").regex(r"\d").repeater("+")
+    part.pattern = _FlatPattern(r"(?P<digit>\d)")
+
+    (match,) = rebulk.matches("ab1")
+    assert match.span == (0, 3)
+    assert {digit.span for digit in match.children.named("digit")} == {(2, 3)}
+
+
 def test_chain_string_part_with_a_start_option() -> None:
     rebulk = Rebulk()
     rebulk.chain().string("a").string("b", start=3)

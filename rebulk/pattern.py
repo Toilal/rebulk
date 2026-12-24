@@ -642,6 +642,8 @@ def _move_match(match: Match, input_string: str, offset: int) -> None:
     """
     Move a match found in the end of a string, and its children, to their positions in the whole string.
     """
+    if match.input_string == input_string:
+        return
     match.input_string = input_string
     match.start += offset
     match.end += offset
