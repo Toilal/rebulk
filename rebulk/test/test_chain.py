@@ -80,6 +80,34 @@ def test_build_chain() -> None:
     assert chain.parts[4].repeater_end is None
 
 
+@pytest.mark.parametrize(
+    ("repeater", "start", "end"),
+    [
+        ("{2}", 2, 2),
+        ("{ 2 }", 2, 2),
+        ("{12}", 12, 12),
+        ("{0}", 0, 0),
+        ("{2,}", 2, None),
+        ("{ 2 , }", 2, None),
+        ("{,3}", 0, 3),
+        ("{2,3}", 2, 3),
+        ("{ 2 , 3 }", 2, 3),
+    ],
+)
+def test_repeater_bounds(repeater: str, start: int, end: int | None) -> None:
+    part = Rebulk().chain().string("a").repeater(repeater)
+
+    assert (part.repeater_start, part.repeater_end) == (start, end)
+
+
+@pytest.mark.parametrize("repeater", [2, "2", "{2}"])
+def test_repeater_exact(repeater: int | str) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").repeater(repeater)
+
+    assert [(match.span, match.value) for match in rebulk.matches("aaaaa")] == [((0, 2), "aa"), ((2, 4), "aa")]
+
+
 def test_chain_defaults() -> None:
     rebulk = Rebulk()
     rebulk.defaults(validator=lambda x: x.value.startswith("t"), ignore_names=["testIgnore"], children=True)
