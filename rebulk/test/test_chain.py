@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from rebulk.pattern import FunctionalPattern, RePattern, StringPattern
+from rebulk.pattern import FunctionalPattern, Pattern, RePattern, StringPattern
 
 from ..chain import Chain
 from ..match import Match
@@ -927,6 +927,95 @@ def test_chain_part_yielding_only_children_stops_at_a_gap() -> None:
 
     assert not rebulk.matches("ab-1")
     assert [m.span for m in rebulk.matches("ab1")] == [(0, 3)]
+
+
+class _IndexedPattern(RePattern):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):
+            assert match.children.next(match.children[0])
+            assert match.children.at_index(match.start)
+            assert match.children.ending(match.end)
+            yield match
+
+
+def _split_digits(match: Match) -> None:
+    for index, name in enumerate("xy", match.start):
+        match.children.append(Match(index, index + 1, name=name, parent=match, input_string=match.input_string))
+
+
+def _functional_digits(string: str) -> tuple[int, int] | None:
+    index = string.find("12")
+    return (index, index + 2) if index > -1 else None
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        RePattern(r"(?P<x>\d)(?P<y>\d)"),
+        _OverridingPattern(r"(?P<x>\d)(?P<y>\d)", every=True),
+        _IndexedPattern(r"(?P<x>\d)(?P<y>\d)"),
+        StringPattern("12", pre_match_processor=_split_digits),
+        FunctionalPattern(_functional_digits, pre_match_processor=_split_digits),
+        Rebulk().chain().string("1", name="x").string("2", name="y")._chain,
+    ],
+    ids=["regex", "custom", "custom indexed", "string", "functional", "chain"],
+)
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_part_children_are_found_by_position(pattern: Pattern, nested: bool) -> None:
+    rebulk = Rebulk()
+    chain = rebulk.chain().string("abc")
+    part = (chain.chain() if nested else chain).string("def").string("12")
+    part.pattern = pattern
+
+    (match,) = rebulk.matches("abcdef12")
+    x, y = match.children.named("x")[0], match.children.named("y")[0]
+    assert x.parent
+    children = x.parent.children
+    assert (x.span, y.span) == ((6, 7), (7, 8))
+    assert children.next(x) == [y]
+    assert children.previous(y) == [x]
+    assert children.starting(6) == children.at_index(6) == children.ending(7) == [x]
+    assert children.starting(7) == children.at_index(7) == children.ending(8) == [y]
+    assert not children.starting(0)
+    assert not children.holes(6)
+    assert [(hole.span, hole.value) for hole in children.holes()] == [((0, 6), "abcdef")]
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [RePattern(r"(?P<x>\d)(?P<y>\d)", children=True), _ChildrenPattern(r"(?P<x>\d)(?P<y>\d)")],
+    ids=["regex", "custom"],
+)
+def test_chain_children_are_found_by_position(pattern: Pattern) -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("abcdef").regex(r"\d").repeater("+")
+    part.pattern = pattern
+
+    (match,) = rebulk.matches("abcdef12")
+    word, x, y = match.children
+    assert (x.span, y.span) == ((6, 7), (7, 8))
+    assert match.children.next(word) == match.children.at_index(6) == [x]
+    assert match.children.next(x) == match.children.at_index(7) == [y]
+    assert not match.children.holes()
+
+
+def test_chain_children_are_found_by_position_once_shortened_by_its_validator() -> None:
+    def validator(match: Match) -> bool:
+        children = match.children
+        assert children.at_index(match.end - 1) == children.ending(match.end) == [children[-1]]
+        return len(match) <= 4
+
+    rebulk = Rebulk()
+    rebulk.chain(validator=validator).string("ab").regex(r"\d", name="digit").repeater("+")
+
+    (match,) = rebulk.matches("xab123")
+    word, first, second = match.children
+    assert match.span == (1, 5)
+    assert match.children.next(word) == [first]
+    assert match.children.next(first) == [second]
+    assert not match.children.next(second)
+    assert not match.children.at_index(5)
+    assert [hole.span for hole in match.children.holes()] == [(0, 1), (5, 6)]
 
 
 def test_chain_string_part_with_a_start_option() -> None:
