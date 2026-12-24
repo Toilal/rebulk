@@ -1034,6 +1034,55 @@ def test_chain_processor_is_given_each_shorter_match() -> None:
     assert [match.span for match in rebulk.matches("1-2-3-")] == [(0, 1), (2, 3), (4, 5)]
 
 
+def _trim_children(match: Match) -> None:
+    for child in match.children:
+        child.end -= 1
+
+
+def _tag_children(match: Match) -> None:
+    for child in match.children:
+        child.tags.append("given")
+
+
+def _pop_first_nested_child(match: Match) -> None:
+    next(child for child in match.children if child.children).children.pop()
+
+
+@pytest.mark.parametrize(
+    ("processor", "expected"),
+    [
+        (_trim_children, ((0, 2), [((0, 1), [], 0)])),
+        (_tag_children, ((0, 2), [((0, 2), ["given"], 0)])),
+        (None, ((0, 2), [((0, 2), [], 0)])),
+    ],
+)
+@pytest.mark.parametrize("validated", [False, True])
+def test_chain_shorter_match_does_not_keep_the_changes_made_to_its_children(
+    processor: Callable[[Match], None] | None, expected: tuple[Any, ...], validated: bool
+) -> None:
+    def validator(match: Match) -> bool:
+        if validated and processor:
+            processor(match)
+        return len(match.children) == 1
+
+    rebulk = Rebulk()
+    chain = rebulk.chain(pre_match_processor=None if validated else processor, validator=validator)
+    chain.regex(r"\d-").repeater("+")
+
+    match = rebulk.matches("1-2-3-")[0]
+    assert (match.span, [(child.span, child.tags, len(child.children)) for child in match.children]) == expected
+
+
+def test_chain_shorter_match_gets_back_the_children_removed_from_its_nested_chain() -> None:
+    rebulk, nested = _repeated_nested_chain(
+        pre_match_processor=_pop_first_nested_child, validator=lambda match: len(match) == 2
+    )
+    nested.regex("a").regex("b").repeater("+")
+
+    match = rebulk.matches("ababab")[0]
+    assert (match.span, [child.raw for child in match.children[-1].children]) == ((0, 2), ["a"])
+
+
 def test_chain_shortened_match_does_not_keep_the_tags_its_validator_added() -> None:
     def validator(match: Match) -> bool:
         match.tags.append(f"length{len(match)}")
