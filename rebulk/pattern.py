@@ -346,6 +346,8 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             if ret is not None:
                 if positions and ret and ret is not match:
                     _keep_position(ret, positions)
+                if ret and not ret._chain_steps:
+                    ret._chain_steps = match._chain_steps
                 return ret
         return match
 

@@ -164,6 +164,18 @@ called several times on the same text to find this position.
 
 ```
 
+When the `validator` of a chain refuses its match, it is called again on shorter ones: the last thing
+its parts matched is left out, one repetition at a time, until the validator accepts or nothing is left.
+The chain then goes on after the match it returns, so the text left out is searched again. When every
+shorter match is refused, it goes on after the whole one.
+
+```python
+>>> r = Rebulk().chain(validator=lambda match: len(match) == 2).regex(r'\d').repeater('+').close()
+>>> r.matches("1234")
+[<12:(0, 2)>, <34:(2, 4)>]
+
+```
+
 Each part is searched from the end of the previous one, in the whole string: its validators,
 formatters and processors get positions in the whole string, `\b` and lookbehinds see the text
 before the part, and `^` only matches at the start of the string, or of a line with
