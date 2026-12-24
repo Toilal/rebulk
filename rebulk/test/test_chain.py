@@ -1350,6 +1350,16 @@ def test_chain_is_retried_from_its_first_match_before_a_hidden_part() -> None:
     assert [m.span for m in rebulk.matches("a11-2x")] == [(1, 6)]
 
 
+def test_chain_is_retried_from_its_first_match_before_a_refused_repetition() -> None:
+    def refuse(match: Match) -> bool:
+        return not str(match.raw).endswith("-") or not _consume_dash(match)
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"a-?", validator=refuse).repeater("{2}").string("x")
+
+    assert [m.span for m in rebulk.matches("aa-ax")] == [(3, 5)]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts

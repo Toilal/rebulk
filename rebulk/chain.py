@@ -89,7 +89,7 @@ class Chain(Pattern):
             attempt_start = offset
             chain_found = False
             current_chain_matches: list[Match] = []
-            first_match_position = attempt_start
+            unseen_positions: list[tuple[Match, int]] = []
             valid_chain = True
             for chain_part in self.parts:
                 try:
@@ -102,19 +102,20 @@ class Chain(Pattern):
                         chain_found,
                         offset,
                         current_chain_matches,
+                        unseen_positions,
                     )
-                    if current_chain_matches and first_match_position == attempt_start:
-                        first_match_position = _next_position(current_chain_matches[0])
                 except _InvalidChainException:
                     valid_chain = False
                     if current_chain_matches:
-                        offset = first_match_position
+                        offset = _next_position(current_chain_matches[0])
                     # A validator may empty the matches: the next attempt still has to start further.
                     offset = max(offset, attempt_start + 1)
                     break
             if not chain_found:
                 break
             if current_chain_matches and valid_chain:
+                for match, position in unseen_positions:
+                    match._chain_position = match.end, position
                 yield self._build_chain_match(current_chain_matches, input_string)
 
     def _to_next_chain_part(
@@ -125,6 +126,7 @@ class Chain(Pattern):
         chain_found: bool,
         offset: int,
         current_chain_matches: list[Match],
+        unseen_positions: list[tuple[Match, int]],
     ) -> tuple[bool, int]:
         if raw_chain_part_matches:
             grouped_matches_dict = self._group_by_match_index(chain_part_matches)
@@ -138,8 +140,7 @@ class Chain(Pattern):
                 grouped_matches = [] if chain_part.is_hidden else grouped_matches_dict.get(match_index, [])
                 position = _position_past_end(raw_match, grouped_matches)
                 if not grouped_matches and position is not None and current_chain_matches:
-                    last_match = current_chain_matches[-1]
-                    last_match._chain_position = last_match.end, position
+                    unseen_positions.append((current_chain_matches[-1], position))
                 for match in grouped_matches:
                     match._chain_position = None if position is None else (match.end, position)
                 if not chain_part.is_hidden and self._chain_breaker_eval(current_chain_matches + grouped_matches):
