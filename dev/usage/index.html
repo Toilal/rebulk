@@ -1003,6 +1003,10 @@ for the <code>Match</code>, and may yield multiple matches.</p>
 </span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="o">&gt;&gt;&gt;</span> <span class="nb">dict</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">matches</span><span class="p">(</span><span class="s2">&quot;This is E14v2-15-16-17&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">to_dict</span><span class="p">())</span>
 </span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="p">{</span><span class="s1">&#39;episode&#39;</span><span class="p">:</span> <span class="p">[</span><span class="mi">14</span><span class="p">,</span> <span class="mi">15</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="mi">17</span><span class="p">],</span> <span class="s1">&#39;version&#39;</span><span class="p">:</span> <span class="mi">2</span><span class="p">}</span>
 </span></code></pre></div>
+<p>A chain part may stop searching once its repeater is full or a match does not directly
+follow the previous one: do not rely on its <code>validator</code> or <code>formatter</code> being called for
+every match in the string. A part with several patterns, a <code>pre_match_processor</code>, a
+<code>post_match_processor</code> or a <code>post_processor</code> always searches the whole rest of the string.</p>
 <h2 id="pattern-options">Pattern options<a class="headerlink" href="#pattern-options" title="Permanent link">&para;</a></h2>
 <p>All patterns accept the following keyword options.</p>
 <dl>
