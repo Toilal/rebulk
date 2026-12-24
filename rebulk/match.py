@@ -658,6 +658,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if ret and hole:
             # go the the next starting element ...
             ret[-1].end = min(self._hole_end(rindex, ignore), end)
+        # The search begins before start, so a hole may close without reaching past it.
+        ret = [hole_match for hole_match in ret if hole_match.end > hole_match.start]
         return filter_index(ret, predicate, index)
 
     @overload

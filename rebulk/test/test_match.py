@@ -610,6 +610,14 @@ class TestMaches:
         assert len(holes) == 4
         assert [hole.value for hole in holes] == ["Test hole ", " with ", " separators ", " included"]
 
+    def test_holes_from_a_match(self) -> None:
+        input_string = "ab cd ef"
+        matches = Matches([Match(6, 8, input_string=input_string)], input_string)
+
+        assert not matches.holes(6)
+        assert not matches.holes(6, seps=" ")
+        assert [hole.span for hole in matches.holes(4, seps=" ")] == [(4, 5)]
+
 
 class TestNamedMultiple:
     @staticmethod
