@@ -1046,6 +1046,8 @@ class Match:
         self._children: Matches | None = None
         self._raw_start: int | None = None
         self._raw_end: int | None = None
+        # Set by a chain when a match of its part has a raw end: this end, and the position the chain reached.
+        self._chain_position: tuple[int, int] | None = None
         # Set by Pattern processing for matches produced by repeated/multi patterns.
         self.match_index: int = 0
         self.defined_at: Frame | None = pattern.defined_at if pattern else defined_at()

@@ -25,6 +25,18 @@ class _InvalidChainException(Exception):
     """
 
 
+def _next_position(match: Match) -> int:
+    """
+    Position from which a chain goes on after a match: the next repetition, the next part and the next attempt.
+    """
+    if match._raw_end is None and match._chain_position is not None:
+        end, position = match._chain_position
+        # The end of the match differs when its validator has cut text off, which stays to be searched.
+        if match.end == end:
+            return position
+    return match.raw_end
+
+
 class Chain(Pattern):
     """
     Definition of a pattern chain to search for.
@@ -81,7 +93,7 @@ class Chain(Pattern):
                 except _InvalidChainException:
                     valid_chain = False
                     if current_chain_matches:
-                        offset = current_chain_matches[0].raw_end
+                        offset = _next_position(current_chain_matches[0])
                     # A validator may empty the matches: the next attempt still has to start further.
                     offset = max(offset, attempt_start + 1)
                     break
@@ -105,10 +117,14 @@ class Chain(Pattern):
 
             for match_index, grouped_raw_matches in grouped_raw_matches_dict.items():
                 chain_found = True
-                offset = grouped_raw_matches[-1].raw_end
+                raw_match = grouped_raw_matches[-1]
+                offset = _next_position(raw_match)
 
                 if not chain_part.is_hidden:
                     grouped_matches = grouped_matches_dict.get(match_index, [])
+                    if any(_next_position(match) > match.end for match in (raw_match, *grouped_matches)):
+                        for match in grouped_matches:
+                            match._chain_position = match.end, offset
                     if self._chain_breaker_eval(current_chain_matches + grouped_matches):
                         current_chain_matches.extend(grouped_matches)
         return chain_found, offset
@@ -138,6 +154,7 @@ class Chain(Pattern):
             if last_pattern_groups:
                 original_children = Matches(match.children)
                 original_end = match.end
+                original_position = match._chain_position
 
                 for index in reversed(list(last_pattern_groups)):
                     last_matches = last_pattern_groups[index]
@@ -146,12 +163,14 @@ class Chain(Pattern):
                     if not match.children:
                         break
                     match.end = match.children[-1].end
+                    match._chain_position = match.children[-1]._chain_position
                     ret = super()._process_match(match, match_index, child=child)
                     if ret:
                         return True
 
                 match.children = original_children
                 match.end = original_end
+                match._chain_position = original_position
 
         return False
 
@@ -164,6 +183,9 @@ class Chain(Pattern):
             if end is None or end < match.end:
                 end = match.end
         match = cast("Match", call(Match, start, end, pattern=self, input_string=input_string, **self._match_kwargs))
+        last_position = current_chain_matches[-1]._chain_position
+        if last_position is not None:
+            match._chain_position = match.end, last_position[1]
         for chain_match in current_chain_matches:
             if chain_match.children:
                 for child in chain_match.children:
@@ -312,7 +334,7 @@ class ChainPart(BasePattern):
                 break
             if previous_end is not None and input_string[previous_end : match.initiator.raw_start]:
                 break
-            previous_end = match.initiator.raw_end
+            previous_end = _next_position(match.initiator)
         return matches, raw_matches
 
     def _truncate_repeater(self, matches: list[Match], input_string: str, start: int) -> list[Match]:
@@ -326,7 +348,7 @@ class ChainPart(BasePattern):
 
         j = 1
         for i in range(len(matches) - 1):
-            separator = input_string[matches[i].initiator.raw_end : matches[i + 1].initiator.raw_start]
+            separator = input_string[_next_position(matches[i].initiator) : matches[i + 1].initiator.raw_start]
             if separator:
                 break
             j += 1
