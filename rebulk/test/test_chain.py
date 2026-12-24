@@ -527,6 +527,55 @@ def test_nested_chain() -> None:
     assert [m.value for m in matches.named("b")] == ["b"]
 
 
+def test_nested_chain_refused_match_is_not_emptied() -> None:
+    validated: list[str | None] = []
+
+    def validator(match: Match) -> bool:
+        validated.append(match.raw)
+        # Fails here rather than looping forever.
+        assert len(validated) < 10
+        return match.raw != "1"
+
+    rebulk = Rebulk()
+    rebulk.chain().chain(validator=validator).regex(r"\d")
+
+    matches = rebulk.matches("1 2")
+
+    assert [(m.value, m.span) for m in matches] == [("2", (2, 3))]
+    assert validated == ["1", "2"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_validator_accepts_match_without_last_children(nested: bool) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain(validator=lambda match: match.raw == "12")
+    if nested:
+        chain = chain.chain(validator=lambda match: match.raw == "12")
+    chain.regex(r"\d").repeater("+")
+
+    matches = rebulk.matches("1234")
+
+    assert [(m.value, m.span) for m in matches] == [("12", (0, 2))]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_validator_is_not_called_on_empty_match(nested: bool) -> None:
+    validated: list[str | None] = []
+
+    def validator(match: Match) -> bool:
+        validated.append(match.raw)
+        return False
+
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain(validator=validator)
+    if nested:
+        chain = chain.chain(validator=validator)
+    chain.regex(r"\d").repeater("+")
+
+    assert not rebulk.matches("123")
+    assert validated == ["123", "12", "1"]
+
+
 def _count_chain_calls(length: int, nested: bool) -> tuple[int, int, int]:
     formatted = 0
     validated = 0
