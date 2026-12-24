@@ -100,6 +100,24 @@ class _LeadingParts:
         return part._matches_from(self._input_string, position, self._context, found, searched_from)
 
 
+class _BuiltState:
+    """
+    State of a match before its processor and its validator change it.
+    """
+
+    def __init__(self, match: Match) -> None:
+        self._match = match
+        self._attributes = dict(vars(match))
+        self._tags = list(match.tags)
+        self._children = list(match._children or ())
+
+    def restore(self) -> None:
+        vars(self._match).update(self._attributes)
+        self._match.tags = list(self._tags)
+        if self._children:
+            self._match.children = Matches(self._children, self._match.input_string)
+
+
 def _is_searched_as_chain(pattern: Pattern) -> bool:
     return type(pattern)._match_from is Chain._match_from
 
@@ -291,23 +309,22 @@ class Chain(Pattern):
         :return:
         :rtype:
         """
-        built = self._state_of(match)
-        if super()._process_match(match, match_index, child=child):
-            return True
-        if child:
-            for _ in self._shorten(match, built):
-                if super()._process_match(match, match_index, child=child):
-                    return True
-        return False
+        if not child:
+            return super()._process_match(match, match_index)
+        built, steps = self._built_states(match), match._chain_steps
+        process = super()._process_match
+        return process(match, match_index, child=True) or any(
+            process(match, match_index, child=True) for _ in self._shorten(match, built, steps)
+        )
 
     def _accept_match(self, match: Match, match_index: int) -> Match | None:
-        built = self._state_of(match)
+        built, steps = self._built_states(match), match._chain_steps
         processed = self._process_match_processor(match, self.pre_match_processor)
         if not processed:
             return None
         if self._process_match(processed, match_index):
             return processed
-        for _ in self._shorten(match, built):
+        for _ in self._shorten(match, built, steps):
             processed = self._process_match_processor(match, self.pre_match_processor)
             if not isinstance(processed, Match) or processed.end <= processed.start:
                 continue
@@ -316,15 +333,20 @@ class Chain(Pattern):
         return None
 
     @staticmethod
-    def _state_of(match: Match) -> dict[str, Any]:
-        return {**vars(match), "tags": list(match.tags)}
+    def _built_states(match: Match) -> dict[int, _BuiltState]:
+        """
+        States of a chain match and of the ones its parts matched, by their ids.
+        """
+        given = [given for step in match._chain_steps for given in step.matches]
+        parts = [part for chain_match in given for part in (chain_match, *(chain_match._children or ()))]
+        return {id(built): _BuiltState(built) for built in (match, *parts)}
 
-    def _shorten(self, match: Match, built: dict[str, Any]) -> Iterator[None]:
+    def _shorten(self, match: Match, built: dict[int, _BuiltState], steps: list[_ChainStep]) -> Iterator[None]:
         """
         Turn a refused match into each shorter one, from the state it was built in, then back into the refused one.
         """
         refused = dict(vars(match))
-        kept: list[_ChainStep] = built["_chain_steps"]
+        kept = steps
         while kept:
             # Several patterns of a part may give their matches in another order than the one of the string.
             last_part = (step for step in kept if step.part is kept[-1].part)
@@ -332,7 +354,11 @@ class Chain(Pattern):
             kept = [step for step in kept if step is not last]
             matches = [given for step in kept for given in step.matches]
             if last.matches and matches:
-                vars(match).update(built, tags=list(built["tags"]))
+                built[id(match)].restore()
+                for given in matches:
+                    built[id(given)].restore()
+                    for child in given._children or ():
+                        built[id(child)].restore()
                 self._set_chain_matches(match, matches, kept)
                 yield
         vars(match).update(refused)
