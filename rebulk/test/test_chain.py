@@ -1317,6 +1317,39 @@ def test_nested_chain_goes_on_from_the_raw_end_its_validator_sets() -> None:
     assert [m.span for m in rebulk.matches("12-x")] == [(0, 4)]
 
 
+@pytest.mark.parametrize(
+    ("input_string", "expected"), [("a1-x", [(0, 4)]), ("a1x", []), ("a1-1-x", [(0, 6)]), ("a1-", [(0, 1)])]
+)
+def test_nested_chain_goes_on_from_the_raw_end_of_its_hidden_last_part(
+    input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().string("a").regex(r"\d-?", validator=_consume_dash).repeater("+").hidden()
+    outer.string("x").repeater("?" if input_string == "a1-" else 1)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_nested_chain_goes_on_from_the_raw_end_of_its_refused_last_part() -> None:
+    def refuse(match: Match) -> bool:
+        return not _consume_dash(match)
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().string("a").regex(r"\d-?", validator=refuse)
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches("a1-x")] == [(0, 4)]
+
+
+def test_chain_is_retried_from_its_first_match_before_a_hidden_part() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"[a\d]").regex(r"\d-?", validator=_consume_dash).hidden().string("2x")
+
+    assert [m.span for m in rebulk.matches("a11-2x")] == [(1, 6)]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts
