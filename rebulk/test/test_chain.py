@@ -510,6 +510,181 @@ def test_chain_retried_further_than_an_emptied_part(hidden: bool) -> None:
     assert [match.end for match in matches] == [5]
 
 
+def _strip_dashes(match: Match) -> bool:
+    match.end = match.start + len((match.raw or "").rstrip("-"))
+    return True
+
+
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        ("a - b", [((0, 1), "a"), ((4, 5), "b")]),
+        ("-- a-- b--", [((3, 4), "a"), ((7, 8), "b")]),
+        ("-", []),
+    ],
+)
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_goes_on_after_an_emptied_match(
+    nested: bool, input_string: str, expected: list[tuple[tuple[int, int], str]]
+) -> None:
+    rebulk = Rebulk()
+    if nested:
+        rebulk.chain().chain(validator=_strip_dashes).regex(r"[\w-]+")
+    else:
+        rebulk.chain().regex(r"[\w-]", validator=_strip_dashes)
+
+    assert [(match.span, match.raw) for match in rebulk.matches(input_string)] == expected
+
+
+def _empty_year(match: Match) -> bool:
+    if match.raw == "2024":
+        match.end = match.start
+    return True
+
+
+def _empty_and_refuse_year(match: Match) -> bool:
+    return _empty_year(match) and match.end > match.start
+
+
+def _empty_year_in_its_middle(match: Match) -> bool:
+    if match.raw == "2024":
+        match.start = match.end = match.start + 2
+    return True
+
+
+@pytest.mark.parametrize("validator", [_empty_year, _empty_and_refuse_year, _empty_year_in_its_middle])
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda chain, validator: chain.regex(r"\d+", validator=validator),
+        lambda chain, validator: chain.regex(r"\d+", validator=validator).repeater("+"),
+        lambda chain, validator: chain.regex(r"(\d+)", children=True, validator={"__children__": validator}),
+        lambda chain, validator: chain.regex(r"\d+", validator=validator, post_processor=lambda matches, _: matches),
+        lambda chain, validator: chain.chain(validator=validator).regex(r"\d+"),
+        lambda chain, validator: chain.chain().chain(validator=validator).regex(r"\d+"),
+    ],
+    ids=["part", "repeated part", "child", "post-processed part", "nested", "deeply nested"],
+)
+@pytest.mark.parametrize(
+    ("input_string", "expected"), [("2024 7", [(5, 6)]), ("x2024 7", [(6, 7)]), ("7 2024", [(0, 1)]), ("2024", [])]
+)
+def test_chain_goes_on_after_the_whole_emptied_text(
+    build: Callable[[Any, Callable[[Match], bool]], Any],
+    validator: Callable[[Match], bool],
+    input_string: str,
+    expected: list[tuple[int, int]],
+) -> None:
+    rebulk = Rebulk()
+    build(rebulk.chain(), validator)
+
+    assert [match.span for match in rebulk.matches(input_string) if match] == expected
+
+
+def test_nested_chain_emptied_and_refused_gives_its_first_parts() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().chain(validator=_empty_and_refuse_year).regex(r"\d").repeater("+")
+
+    assert [match.span for match in rebulk.matches("2024 7")] == [(0, 3), (3, 4), (5, 6)]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_part_follows_the_whole_emptied_text(nested: bool) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain()
+    if nested:
+        chain.chain(validator=_empty_year).regex(r"\d+")
+    else:
+        chain.regex(r"\d+", validator=_empty_year)
+    chain.string("x")
+
+    assert [match.span for match in rebulk.matches("2024x 7x")] == [(4, 5), (6, 8)]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        ("a2024b 7", [["a", "b"], ["7"]]),
+        ("2024b2024", [["b"]]),
+        ("a2024", [["a"]]),
+        ("a2024 2024b", [["a"], ["b"]]),
+    ],
+)
+def test_chain_repetition_follows_the_whole_emptied_text(
+    nested: bool, input_string: str, expected: list[list[str]]
+) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain()
+    if nested:
+        chain.chain(validator=_empty_year).regex(r"\d+|[a-z]")
+    else:
+        chain.regex(r"\d+|[a-z]", validator=_empty_year)
+    chain._chain.parts[0].repeater("+")
+
+    matches = rebulk.matches(input_string)
+
+    # A nested chain gives its own match next to the one of its part.
+    assert [list(dict.fromkeys(child.raw for child in match.children)) for match in matches] == expected
+
+
+def test_chain_part_starts_with_an_emptied_repetition() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("=").regex(r"\d+|[a-z]", validator=_empty_year).repeater("+")
+
+    matches = rebulk.matches("=2024b 7")
+
+    assert [[child.raw for child in match.children] for match in matches] == [["=", "b"]]
+
+
+def test_nested_chain_goes_on_after_the_emptied_text_of_its_last_part() -> None:
+    rebulk = Rebulk()
+    chain = rebulk.chain()
+    chain.chain().string("a").regex(r"\d+", validator=_empty_year)
+    chain.string("x")
+
+    assert [match.span for match in rebulk.matches("a2024x")] == [(0, 6)]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_goes_on_from_the_new_end_of_a_shortened_match(nested: bool) -> None:
+    def cut(match: Match) -> bool:
+        match.end = min(match.end, match.start + 3)
+        return True
+
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain()
+    if nested:
+        chain.chain(validator=cut).regex(r"\w+")
+    else:
+        chain.regex(r"\w+", validator=cut)
+
+    assert [match.raw for match in rebulk.matches("foobar baz")] == ["foo", "bar", "baz"]
+
+
+def test_chain_goes_on_from_the_raw_end_set_on_an_emptied_match() -> None:
+    def validator(match: Match) -> bool:
+        if match.raw == "2024":
+            match.end = match.start
+            match.raw_end = match.start + 2
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d+", validator=validator)
+
+    assert [match.span for match in rebulk.matches("2024 7")] == [(2, 4), (5, 6)]
+
+
+def test_chain_attempt_starts_further_than_a_raw_end_moved_back() -> None:
+    def validator(match: Match) -> bool:
+        match.raw_end = match.start
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", validator=validator)
+
+    assert [match.span for match in rebulk.matches("1 2")] == [(0, 1), (2, 3)]
+
+
 def test_chain_breaker() -> None:
     def chain_breaker(matches: Matches) -> bool:
         seasons = matches.named("season")

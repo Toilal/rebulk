@@ -314,8 +314,12 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         if included or self.validate_all:
             keys = self._match_config_property_keys(match, child=child)
             validator = get_first_defined(self.validators, keys, self._default_validator)
-            if validator and not validator(match):
-                return False
+            if validator:
+                position = next_position(match)
+                valid = bool(validator(match))
+                if match.raw_end <= match.start:
+                    match._chain_position = match.raw_end, position
+                return valid
         return True
 
     def _process_match(self, match: Match, match_index: int, child: bool = False) -> bool:
