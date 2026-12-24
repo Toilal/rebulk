@@ -1305,26 +1305,62 @@ def test_chain_part_repeats_when_its_processor_returns_new_matches(
 
 @pytest.mark.parametrize("options", [{}, *_COPYING_PROCESSORS])
 @pytest.mark.parametrize(
-    ("patterns", "input_string", "expected"),
+    ("patterns", "refused", "input_string", "expected"),
     [
-        ([r"\d|-"], "1-2", [[(0, 1)]]),
-        ([r"\d|-"], "1--2", [[(0, 1)]]),
-        ([r"\d|-"], "12", [[(0, 1), (1, 2)]]),
-        ([r"\d-?|-"], "1-2", [[(0, 1), (2, 3)]]),
-        ([r"\d-?|-"], "1--2", [[(0, 1)]]),
-        ([r"\d-?", r"(?<=\d)-+"], "1--2", [[(0, 1)], [(3, 4)]]),
+        ([r"\d|-"], "-+", "1-2", [[(0, 1)]]),
+        ([r"\d|-"], "-+", "1--2", [[(0, 1)]]),
+        ([r"\d|-"], "-+", "12", [[(0, 1), (1, 2)]]),
+        ([r"\d-?|-"], "-+", "1-2", [[(0, 1), (2, 3)]]),
+        ([r"\d-?|-"], "-+", "1--2", [[(0, 1)]]),
+        ([r"\d-?", r"(?<=\d)-+"], "-+", "1--2", [[(0, 1)], [(3, 4)]]),
+        ([r"\d", r"\d-"], r"\d-", "1-2", [[(0, 1)], [(2, 3)]]),
+        ([r"\d", r"\d-"], r"\d-", "1-2-3", [[(0, 1)], [(2, 3)], [(4, 5)]]),
     ],
 )
 def test_chain_part_stops_at_the_text_of_a_refused_repetition(
-    patterns: list[str], input_string: str, expected: list[list[tuple[int, int]]], options: dict[str, Any]
+    patterns: list[str], refused: str, input_string: str, expected: list[list[tuple[int, int]]], options: dict[str, Any]
 ) -> None:
-    def refuse_dashes(match: Match) -> bool:
-        return _consume_dash(match) and str(match.input_string)[match.start] != "-"
+    def refuse(match: Match) -> bool:
+        is_refused = re.fullmatch(refused, str(match.raw)) is not None
+        return _consume_dash(match) and not is_refused
 
     rebulk = Rebulk()
-    rebulk.chain().regex(*patterns, validator=refuse_dashes, **options).repeater("+")
+    rebulk.chain().regex(*patterns, validator=refuse, **options).repeater("+")
 
     assert [[m.span for m in match.children] for match in rebulk.matches(input_string)] == expected
+
+
+def _copy_first(matches: list[Match], pattern: Any) -> list[Match]:
+    matches.insert(0, _copy(matches.pop(0)))
+    return matches
+
+
+@pytest.mark.parametrize("post_processor", [_copy_all, _copy_first])
+@pytest.mark.parametrize(
+    ("pattern", "options", "expected"),
+    [
+        (r"(\d-?)", {"validator": _consume_dash, "children": True}, [[(0, 1), (2, 3), (4, 5)]]),
+        (r"(\d)-?", {"children": True}, [[(0, 1)]]),
+    ],
+)
+def test_chain_part_repeats_when_its_processor_returns_new_children(
+    pattern: str,
+    options: dict[str, Any],
+    expected: list[list[tuple[int, int]]],
+    post_processor: Callable[[list[Match], Any], list[Match]],
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(pattern, post_processor=post_processor, **options).repeater("+")
+
+    assert [[m.span for m in match.children] for match in rebulk.matches("1-2-3")] == expected
+
+
+@pytest.mark.parametrize("options", _COPYING_PROCESSORS)
+def test_chain_part_new_match_goes_on_after_the_text_its_pattern_consumed(options: dict[str, Any]) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d-", r"\d", validator=_consume_dash, **options).repeater("+")
+
+    assert [m.span for m in rebulk.matches("1-2-")] == [(0, 3)]
 
 
 @pytest.mark.parametrize("options", _COPYING_PROCESSORS)

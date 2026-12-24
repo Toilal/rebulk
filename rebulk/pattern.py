@@ -337,8 +337,11 @@ class Pattern(BasePattern, metaclass=ABCMeta):
     @staticmethod
     def _process_match_processor(match: Match, processor: Callable[..., Any] | None) -> Match:
         if processor:
+            positions = _positions_by_end([match])
             ret: Match = processor(match)
             if ret is not None:
+                if positions and ret and ret is not match:
+                    _keep_position(ret, positions)
                 return ret
         return match
 
@@ -379,7 +382,15 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         :rtype:
         """
         if self.post_processor:
+            positions = _positions_by_end(matches)
+            given = list(matches)
             processed: list[Match] = self.post_processor(matches, self)
+            if positions:
+                processed = list(processed)
+                given_ids = {id(match) for match in given}
+                for match in processed:
+                    if id(match) not in given_ids:
+                        _keep_position(match, positions)
             return processed
         return matches
 
@@ -636,6 +647,50 @@ class FunctionalPattern(Pattern):
                     match = Match(*args, pattern=self, input_string=input_string, **kwargs)  # type: ignore[misc]
                     if match:
                         yield match
+
+
+def next_position(match: Match) -> int:
+    """
+    Position from which a chain goes on after a match: the next repetition, the next part and the next attempt.
+    """
+    if match._chain_position is not None:
+        end, position = match._chain_position
+        # The raw end differs when a validator has cut text off, which stays to be searched, or has set another one.
+        if match.raw_end == end:
+            return max(position, end)
+    return match.raw_end
+
+
+def position_past_end(raw_match: Match, matches: list[Match]) -> int | None:
+    """
+    Position set after the end of a match, by itself or by the last of the matches it gives.
+    """
+    last_end = max((match.end for match in matches), default=None)
+    for match in (raw_match, *(match for match in matches if match.end == last_end)):
+        position = next_position(match)
+        if position > match.end:
+            return position
+    return None
+
+
+def _positions_by_end(matches: list[Match]) -> dict[int, int]:
+    """
+    Positions set past the end of matches given to a processor, for the new matches it may return.
+    """
+    positions: dict[int, int] = {}
+    for match in matches:
+        position = position_past_end(match.initiator, [match])
+        if position is not None:
+            positions[match.end] = max(position, positions.get(match.end, position))
+    return positions
+
+
+def _keep_position(match: Match, positions: dict[int, int]) -> None:
+    """
+    Set the position of a new match returned by a processor, from the one it was made from.
+    """
+    if match._chain_position is None and match.parent is None and match.end in positions:
+        match._chain_position = match.end, positions[match.end]
 
 
 def _move_match(match: Match, input_string: str, offset: int) -> None:

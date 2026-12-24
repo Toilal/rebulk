@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from .loose import call
 from .match import Match, Matches
-from .pattern import BasePattern, Pattern, filter_match_kwargs
+from .pattern import BasePattern, Pattern, filter_match_kwargs, next_position, position_past_end
 from .remodule import re
 
 if TYPE_CHECKING:
@@ -23,30 +23,6 @@ class _InvalidChainException(Exception):
     """
     Internal exception raised when a chain is not valid
     """
-
-
-def _next_position(match: Match) -> int:
-    """
-    Position from which a chain goes on after a match: the next repetition, the next part and the next attempt.
-    """
-    if match._chain_position is not None:
-        end, position = match._chain_position
-        # The raw end differs when a validator has cut text off, which stays to be searched, or has set another one.
-        if match.raw_end == end:
-            return max(position, end)
-    return match.raw_end
-
-
-def _position_past_end(raw_match: Match, matches: list[Match]) -> int | None:
-    """
-    Position set after the end of a match, by itself or by the last of the matches it gives.
-    """
-    last_end = max((match.end for match in matches), default=None)
-    for match in (raw_match, *(match for match in matches if match.end == last_end)):
-        position = _next_position(match)
-        if position > match.end:
-            return position
-    return None
 
 
 class Chain(Pattern):
@@ -107,7 +83,7 @@ class Chain(Pattern):
                 except _InvalidChainException:
                     valid_chain = False
                     if current_chain_matches:
-                        offset = _next_position(current_chain_matches[0])
+                        offset = next_position(current_chain_matches[0])
                     # A validator may empty the matches: the next attempt still has to start further.
                     offset = max(offset, attempt_start + 1)
                     break
@@ -135,10 +111,10 @@ class Chain(Pattern):
             for match_index, grouped_raw_matches in grouped_raw_matches_dict.items():
                 chain_found = True
                 raw_match = grouped_raw_matches[-1]
-                offset = _next_position(raw_match)
+                offset = next_position(raw_match)
 
                 grouped_matches = [] if chain_part.is_hidden else grouped_matches_dict.get(match_index, [])
-                position = _position_past_end(raw_match, grouped_matches)
+                position = position_past_end(raw_match, grouped_matches)
                 if not grouped_matches and position is not None and current_chain_matches:
                     unseen_positions.append((current_chain_matches[-1], position))
                 for match in grouped_matches:
@@ -310,11 +286,8 @@ class ChainPart(BasePattern):
         else:
             matches, raw_matches = self._leading_matches(input_string, start, context)
 
-        # A processor may return new matches: they are followed by the text the raw ones consumed. An emptied match
-        # ends where the previous one does, which has not consumed its text.
-        positions = {match.end: _next_position(match) for match in raw_matches if match.end > match.start}
-        matches = self._truncate_repeater(matches, input_string, start, positions)
-        raw_matches = self._truncate_repeater(raw_matches, input_string, start, positions)
+        matches = self._truncate_repeater(matches, input_string, start)
+        raw_matches = self._truncate_repeater(raw_matches, input_string, start)
 
         self._validate_repeater(raw_matches)
 
@@ -355,12 +328,10 @@ class ChainPart(BasePattern):
                 break
             if previous_end is not None and input_string[previous_end : match.initiator.raw_start]:
                 break
-            previous_end = _next_position(match.initiator)
+            previous_end = next_position(match.initiator)
         return matches, raw_matches
 
-    def _truncate_repeater(
-        self, matches: list[Match], input_string: str, start: int, positions: dict[int, int]
-    ) -> list[Match]:
+    def _truncate_repeater(self, matches: list[Match], input_string: str, start: int) -> list[Match]:
         if not matches:
             return matches
 
@@ -371,11 +342,7 @@ class ChainPart(BasePattern):
 
         j = 1
         for i in range(len(matches) - 1):
-            initiator = matches[i].initiator
-            position = _next_position(initiator)
-            if position == initiator.end:
-                position = positions.get(position, position)
-            separator = input_string[position : matches[i + 1].initiator.raw_start]
+            separator = input_string[next_position(matches[i].initiator) : matches[i + 1].initiator.raw_start]
             if separator:
                 break
             j += 1
