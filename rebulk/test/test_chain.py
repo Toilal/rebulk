@@ -1630,6 +1630,50 @@ def test_chain_is_retried_from_its_first_match_before_a_refused_repetition() -> 
     assert [m.span for m in rebulk.matches("aa-ax")] == [(3, 5)]
 
 
+def test_chain_is_retried_after_its_hidden_first_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d").hidden().regex(r"\d").string("x")
+
+    assert [m.span for m in rebulk.matches("123x")] == [(2, 4)]
+
+
+def test_chain_is_retried_after_its_first_match_refused_by_the_chain_breaker() -> None:
+    rebulk = Rebulk()
+    rebulk.chain(chain_breaker=lambda matches: matches[-1].raw == "1").regex(r"\d").regex(r"\d").string("x")
+
+    assert [m.span for m in rebulk.matches("123x")] == [(1, 4)]
+
+
+def test_chain_is_retried_after_its_first_match_refused_by_a_validator() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", validator=lambda match: match.raw != "1").regex(r"\d").string("x")
+
+    assert [m.span for m in rebulk.matches("123x")] == [(1, 4)]
+
+
+def test_chain_is_retried_after_the_first_repetition_of_its_hidden_first_part() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d").repeater("{2}").hidden().regex(r"\d").string("x")
+
+    assert [m.span for m in rebulk.matches("1234x")] == [(3, 5)]
+
+
+def test_chain_is_retried_after_the_text_consumed_by_its_hidden_first_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"1-?|-2", validator=_consume_dash).hidden().regex(r"\d").string("x")
+
+    assert [m.span for m in rebulk.matches("1-23x")] == []
+
+
+@pytest.mark.parametrize("children", [False, True])
+def test_chain_is_retried_after_its_whole_first_match_with_or_without_children(children: bool) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"(?P<a>\d)(?P<b>\d)", children=children).string("x")
+
+    assert [m.span for m in rebulk.matches("123x")] == []
+    assert [m.span for m in rebulk.matches("1234x")] == [(2, 5)]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts
