@@ -698,3 +698,57 @@ def test_chain_part_stops_at_a_gap() -> None:
 
     assert [m.raw for m in rebulk.matches("a12 3 4 5")] == ["a12"]
     assert validated == [0, 1, 3]
+
+
+def test_chain_part_validator_sets_raw_end() -> None:
+    def trim(match: Match) -> bool:
+        if str(match.raw).endswith("-"):
+            match.raw_end = match.end
+            match.end -= 1
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d-?", validator=trim)
+
+    assert [(m.value, m.span) for m in rebulk.matches("1-")] == [("1", (0, 1))]
+    assert [(m.value, m.span) for m in rebulk.matches("1-2-")] == [("1", (0, 1)), ("2", (2, 3))]
+
+
+def _trim_dashes(match: Match) -> bool:
+    start, end = match.span
+    match.raw_start, match.raw_end = start, end
+    match.start += 1
+    match.end -= 1
+    return True
+
+
+def test_chain_part_raw_positions_are_in_the_whole_string() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("ab").regex(r"-\d-", name="digit", validator=_trim_dashes)
+
+    (match,) = rebulk.matches("ab-1-")
+    (digit,) = match.children.named("digit")
+    assert digit.span == (3, 4)
+    assert (digit.raw_start, digit.raw_end) == (2, 5)
+
+
+def test_chain_part_child_raw_positions_are_in_the_whole_string() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("ab").regex(
+        r"x(?P<digit>-\d-)", validator={"digit": _trim_dashes}, validate_all=True, children=True
+    )
+
+    (match,) = rebulk.matches("abx-1-")
+    (digit,) = match.children.named("digit")
+    assert digit.span == (4, 5)
+    assert (digit.raw_start, digit.raw_end) == (3, 6)
+
+
+def test_nested_chain_part_raw_positions_are_in_the_whole_string() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("ab").chain().string("cd").regex(r"-\d-", name="digit", validator=_trim_dashes)
+
+    (match,) = rebulk.matches("abcd-1-")
+    (digit,) = match.children.named("digit")
+    assert digit.span == (5, 6)
+    assert (digit.raw_start, digit.raw_end) == (4, 7)
