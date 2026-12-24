@@ -1267,18 +1267,53 @@ def test_nested_chain_goes_on_from_the_raw_end_of_the_last_child(
     assert [m.span for m in rebulk.matches(input_string)] == [(0, len(input_string))]
 
 
-def test_nested_chain_repeats_when_its_processor_returns_a_new_match() -> None:
-    def copy(match: Match) -> Match:
-        return Match(match.start, match.end, input_string=match.input_string)
+def _copy(match: Match) -> Match:
+    return Match(match.start, match.end, input_string=match.input_string)
 
+
+def _copy_all(matches: list[Match], pattern: Any) -> list[Match]:
+    return [_copy(match) for match in matches]
+
+
+_COPYING_PROCESSORS = [{"post_match_processor": _copy}, {"post_processor": _copy_all}]
+
+
+@pytest.mark.parametrize("options", _COPYING_PROCESSORS)
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        ("1-2-3", [[(0, 1), (2, 3), (4, 5)]]),
+        ("123", [[(0, 1), (1, 2), (2, 3)]]),
+        ("1-2 3", [[(0, 1), (2, 3)], [(4, 5)]]),
+        ("1--2", [[(0, 1)], [(3, 4)]]),
+    ],
+)
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_part_repeats_when_its_processor_returns_new_matches(
+    nested: bool, input_string: str, expected: list[list[tuple[int, int]]], options: dict[str, Any]
+) -> None:
     rebulk = Rebulk()
     outer = rebulk.chain()
-    outer.chain(post_match_processor=copy).regex(r"\d-?", validator=_consume_dash)
+    if nested:
+        outer.chain(**options).regex(r"\d-?", validator=_consume_dash)
+    else:
+        outer.regex(r"\d-?", validator=_consume_dash, **options)
     outer._chain.parts[0].repeater("+")
 
-    (match,) = rebulk.matches("1-2-3")
-    assert match.span == (0, 5)
-    assert [m.span for m in match.children] == [(0, 1), (2, 3), (4, 5)]
+    assert [[m.span for m in match.children] for match in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.parametrize("options", _COPYING_PROCESSORS)
+@pytest.mark.parametrize("input_string", ["1-2-3-x", "1-2-3x", "123x", "123-x"])
+def test_nested_chain_goes_on_after_the_new_matches_of_the_processor_of_its_last_part(
+    input_string: str, options: dict[str, Any]
+) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(r"\d-?", validator=_consume_dash, **options).repeater("+")
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches(input_string)] == [(0, len(input_string))]
 
 
 def _keep_raw_span(match: Match) -> bool:
