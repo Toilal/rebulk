@@ -81,6 +81,7 @@ class Chain(Pattern):
                     valid_chain = False
                     if current_chain_matches:
                         offset = current_chain_matches[0].raw_end
+                        chain_input_string = input_string[offset:]
                     break
             if not chain_found:
                 break
