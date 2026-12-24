@@ -1044,6 +1044,11 @@ def _tag_children(match: Match) -> None:
         child.tags.append("given")
 
 
+def _add_child_to_children(match: Match) -> None:
+    for child in match.children:
+        child.children.append(Match(child.start, child.end, input_string=child.input_string))
+
+
 def _pop_first_nested_child(match: Match) -> None:
     next(child for child in match.children if child.children).children.pop()
 
@@ -1053,6 +1058,7 @@ def _pop_first_nested_child(match: Match) -> None:
     [
         (_trim_children, ((0, 2), [((0, 1), [], 0)])),
         (_tag_children, ((0, 2), [((0, 2), ["given"], 0)])),
+        (_add_child_to_children, ((0, 2), [((0, 2), [], 1)])),
         (None, ((0, 2), [((0, 2), [], 0)])),
     ],
 )

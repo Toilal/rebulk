@@ -114,8 +114,7 @@ class _BuiltState:
     def restore(self) -> None:
         vars(self._match).update(self._attributes)
         self._match.tags = list(self._tags)
-        if self._children:
-            self._match.children = Matches(self._children, self._match.input_string)
+        self._match._children = Matches(self._children, self._match.input_string) if self._children else None
 
 
 def _is_searched_as_chain(pattern: Pattern) -> bool:
@@ -380,8 +379,9 @@ class Chain(Pattern):
         children: list[Match] = []
         added: set[int] = set()
         for chain_match in chain_matches:
-            children.extend(chain_match.children)
-            added.update(map(id, chain_match.children))
+            given = list(chain_match._children or ())
+            children.extend(given)
+            added.update(map(id, given))
             if id(chain_match) not in added:
                 children.append(chain_match)
                 added.add(id(chain_match))
