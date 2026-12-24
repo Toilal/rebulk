@@ -824,6 +824,51 @@ def test_chain_part_uses_an_overridden_match(pattern_class: type[RePattern]) -> 
     assert (whole.raw_start, whole.raw_end) == (2, 3)
 
 
+class _OverridingString(StringPattern):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):
+            match.tags.append("overridden")
+            yield match
+
+
+class _OverridingChain(Chain):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):
+            match.tags.append("overridden")
+            yield match
+
+
+def test_chain_string_part_uses_an_overridden_match() -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("ab").string("1")
+    part.pattern = _OverridingString("1", name="part")
+
+    (match,) = rebulk.matches("ab1")
+    assert [(m.span, m.tags) for m in match.children.named("part")] == [((2, 3), ["overridden"])]
+
+
+def test_nested_chain_uses_an_overridden_match() -> None:
+    nested = _OverridingChain(name="part")
+    nested.parts = Rebulk().chain().regex(r"\d", name="digit").regex("x")._chain.parts
+    rebulk = Rebulk()
+    part = rebulk.chain().string("ab").string("1")
+    part.pattern = nested
+
+    (match,) = rebulk.matches("ab1x")
+    assert [(m.span, m.tags) for m in match.children.named("part")] == [((2, 4), ["overridden"])]
+    assert [m.span for m in match.children.named("digit")] == [(2, 3)]
+
+
+def test_chain_part_matches() -> None:
+    part = Rebulk().chain().regex(r"\d", validator=lambda match: match.value != "2").repeater("+")
+
+    matches, raw_matches = part.matches("a12 3", with_raw_matches=True)
+    assert [m.span for m in matches] == [(1, 2)]
+    assert [m.span for m in raw_matches] == [(1, 2), (2, 3)]
+    assert [m.span for m in part.matches("a12 3")] == [(1, 2)]
+    assert part.pattern.matches("a12", with_raw_matches=True)[0] == matches
+
+
 class _FlatPattern(RePattern):
     def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
         for match in super()._match(pattern, input_string, context):
