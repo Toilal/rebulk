@@ -1267,6 +1267,20 @@ def test_nested_chain_goes_on_from_the_raw_end_of_the_last_child(
     assert [m.span for m in rebulk.matches(input_string)] == [(0, len(input_string))]
 
 
+def test_nested_chain_repeats_when_its_processor_returns_a_new_match() -> None:
+    def copy(match: Match) -> Match:
+        return Match(match.start, match.end, input_string=match.input_string)
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(post_match_processor=copy).regex(r"\d-?", validator=_consume_dash)
+    outer._chain.parts[0].repeater("+")
+
+    (match,) = rebulk.matches("1-2-3")
+    assert match.span == (0, 5)
+    assert [m.span for m in match.children] == [(0, 1), (2, 3), (4, 5)]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts
