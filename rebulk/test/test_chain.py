@@ -1303,6 +1303,30 @@ def test_chain_part_repeats_when_its_processor_returns_new_matches(
     assert [[m.span for m in match.children] for match in rebulk.matches(input_string)] == expected
 
 
+@pytest.mark.parametrize("options", [{}, *_COPYING_PROCESSORS])
+@pytest.mark.parametrize(
+    ("patterns", "input_string", "expected"),
+    [
+        ([r"\d|-"], "1-2", [[(0, 1)]]),
+        ([r"\d|-"], "1--2", [[(0, 1)]]),
+        ([r"\d|-"], "12", [[(0, 1), (1, 2)]]),
+        ([r"\d-?|-"], "1-2", [[(0, 1), (2, 3)]]),
+        ([r"\d-?|-"], "1--2", [[(0, 1)]]),
+        ([r"\d-?", r"(?<=\d)-+"], "1--2", [[(0, 1)], [(3, 4)]]),
+    ],
+)
+def test_chain_part_stops_at_the_text_of_a_refused_repetition(
+    patterns: list[str], input_string: str, expected: list[list[tuple[int, int]]], options: dict[str, Any]
+) -> None:
+    def refuse_dashes(match: Match) -> bool:
+        return _consume_dash(match) and str(match.input_string)[match.start] != "-"
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(*patterns, validator=refuse_dashes, **options).repeater("+")
+
+    assert [[m.span for m in match.children] for match in rebulk.matches(input_string)] == expected
+
+
 @pytest.mark.parametrize("options", _COPYING_PROCESSORS)
 @pytest.mark.parametrize("input_string", ["1-2-3-x", "1-2-3x", "123x", "123-x"])
 def test_nested_chain_goes_on_after_the_new_matches_of_the_processor_of_its_last_part(
