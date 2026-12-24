@@ -146,7 +146,9 @@ class Chain(Pattern):
                     last_matches = last_pattern_groups[index]
                     for last_match in last_matches:
                         match.children.remove(last_match)
-                    match.end = match.children[-1].end if match.children else match.start
+                    if not match.children:
+                        break
+                    match.end = match.children[-1].end
                     ret = super()._process_match(match, match_index, child=child)
                     if ret:
                         return True
