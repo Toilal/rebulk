@@ -1665,6 +1665,31 @@ def test_chain_is_retried_after_the_text_consumed_by_its_hidden_first_match() ->
     assert [m.span for m in rebulk.matches("1-23x")] == []
 
 
+@pytest.mark.parametrize("patterns", [("1", "2"), ("2", "1")])
+@pytest.mark.parametrize(
+    ("options", "hidden", "expected"),
+    [
+        ({}, True, [(3, 4)]),
+        ({"validator": lambda match: match.raw != "2"}, False, [(2, 4)]),
+        ({"validator": lambda match: False}, False, [(3, 4)]),
+    ],
+)
+def test_chain_is_retried_after_the_earliest_match_of_its_first_part(
+    patterns: tuple[str, str], options: dict[str, Any], hidden: bool, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(*patterns, **options).hidden(hidden).string("x")
+
+    assert [m.span for m in rebulk.matches("1 1x 2")] == expected
+
+
+def test_chain_is_retried_after_the_shortest_of_the_earliest_matches_of_its_first_part() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d+", r"\d").hidden().string("3x")
+
+    assert [m.span for m in rebulk.matches("123x")] == [(2, 4)]
+
+
 @pytest.mark.parametrize("children", [False, True])
 def test_chain_is_retried_after_its_whole_first_match_with_or_without_children(children: bool) -> None:
     rebulk = Rebulk()

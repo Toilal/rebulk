@@ -72,7 +72,9 @@ class Chain(Pattern):
                 try:
                     chain_part_matches, raw_chain_part_matches = chain_part._matches_from(input_string, offset, context)
                     if retry_position is None and raw_chain_part_matches:
-                        retry_position = next_position(raw_chain_part_matches[0])
+                        _, retry_position = min(
+                            (match.initiator.raw_start, next_position(match)) for match in raw_chain_part_matches
+                        )
 
                     chain_found, offset = self._to_next_chain_part(
                         chain_part,
