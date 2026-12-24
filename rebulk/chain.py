@@ -55,8 +55,12 @@ class Chain(Pattern):
         input_string: str,
         context: dict[str, Any] | None = None,
     ) -> Iterator[Match]:
-        chain_input_string = input_string
-        offset = 0
+        return Chain._match_from(self, pattern, input_string, 0, context)
+
+    def _match_from(
+        self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> Iterator[Match]:
+        offset = start
         while offset < len(input_string):
             attempt_start = offset
             chain_found = False
@@ -64,17 +68,13 @@ class Chain(Pattern):
             valid_chain = True
             for chain_part in self.parts:
                 try:
-                    chain_part_matches, raw_chain_part_matches = chain_part.matches(
-                        chain_input_string, context, with_raw_matches=True
-                    )
+                    chain_part_matches, raw_chain_part_matches = chain_part._matches_from(input_string, offset, context)
 
-                    chain_found, chain_input_string, offset = self._to_next_chain_part(
+                    chain_found, offset = self._to_next_chain_part(
                         chain_part,
                         chain_part_matches,
                         raw_chain_part_matches,
                         chain_found,
-                        input_string,
-                        chain_input_string,
                         offset,
                         current_chain_matches,
                     )
@@ -84,7 +84,6 @@ class Chain(Pattern):
                         offset = current_chain_matches[0].raw_end
                     # A validator may empty the matches: the next attempt still has to start further.
                     offset = max(offset, attempt_start + 1)
-                    chain_input_string = input_string[offset:]
                     break
             if not chain_found:
                 break
@@ -97,14 +96,9 @@ class Chain(Pattern):
         chain_part_matches: list[Match],
         raw_chain_part_matches: list[Match],
         chain_found: bool,
-        input_string: str,
-        chain_input_string: str,
         offset: int,
         current_chain_matches: list[Match],
-    ) -> tuple[bool, str, int]:
-        Chain._fix_matches_offset(chain_part_matches, input_string, offset)
-        Chain._fix_matches_offset(raw_chain_part_matches, input_string, offset)
-
+    ) -> tuple[bool, int]:
         if raw_chain_part_matches:
             grouped_matches_dict = self._group_by_match_index(chain_part_matches)
             grouped_raw_matches_dict = self._group_by_match_index(raw_chain_part_matches)
@@ -112,13 +106,12 @@ class Chain(Pattern):
             for match_index, grouped_raw_matches in grouped_raw_matches_dict.items():
                 chain_found = True
                 offset = grouped_raw_matches[-1].raw_end
-                chain_input_string = input_string[offset:]
 
                 if not chain_part.is_hidden:
                     grouped_matches = grouped_matches_dict.get(match_index, [])
                     if self._chain_breaker_eval(current_chain_matches + grouped_matches):
                         current_chain_matches.extend(grouped_matches)
-        return chain_found, chain_input_string, offset
+        return chain_found, offset
 
     def _process_match(self, match: Match, match_index: int, child: bool = False) -> bool:
         """
@@ -182,20 +175,6 @@ class Chain(Pattern):
 
     def _chain_breaker_eval(self, matches: list[Match]) -> bool:
         return not self.chain_breaker or not self.chain_breaker(Matches(matches))
-
-    @staticmethod
-    def _fix_matches_offset(chain_part_matches: Iterable[Match], input_string: str, offset: int) -> None:
-        for chain_part_match in chain_part_matches:
-            if chain_part_match.input_string != input_string:
-                chain_part_match.input_string = input_string
-                chain_part_match.end += offset
-                chain_part_match.start += offset
-                if chain_part_match._raw_start is not None:
-                    chain_part_match._raw_start += offset
-                if chain_part_match._raw_end is not None:
-                    chain_part_match._raw_end += offset
-            if chain_part_match.children:
-                Chain._fix_matches_offset(chain_part_match.children, input_string, offset)
 
     @staticmethod
     def _group_by_match_index(matches: Iterable[Match]) -> dict[int, list[Match]]:
@@ -273,20 +252,30 @@ class ChainPart(BasePattern):
         context: dict[str, Any] | None = None,
         with_raw_matches: bool = False,
     ) -> list[Match] | tuple[list[Match], list[Match]]:
-        if self._needs_every_match:
-            matches, raw_matches = self.pattern.matches(input_string, context=context, with_raw_matches=True)
-        else:
-            matches, raw_matches = self._leading_matches(input_string, context)
-
-        matches = self._truncate_repeater(matches, input_string)
-        raw_matches = self._truncate_repeater(raw_matches, input_string)
-
-        self._validate_repeater(raw_matches)
+        matches, raw_matches = self._matches_from(input_string, 0, context)
 
         if with_raw_matches:
             return matches, raw_matches
 
         return matches
+
+    def _matches_from(
+        self, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> tuple[list[Match], list[Match]]:
+        """
+        Computes matches and raw matches of this part, from the position the chain has reached.
+        """
+        if self._needs_every_match:
+            matches, raw_matches = self.pattern._matches_from(input_string, start, context)
+        else:
+            matches, raw_matches = self._leading_matches(input_string, start, context)
+
+        matches = self._truncate_repeater(matches, input_string, start)
+        raw_matches = self._truncate_repeater(raw_matches, input_string, start)
+
+        self._validate_repeater(raw_matches)
+
+        return matches, raw_matches
 
     @property
     def _needs_every_match(self) -> bool:
@@ -304,7 +293,9 @@ class ChainPart(BasePattern):
             or pattern.post_match_processor
         )
 
-    def _leading_matches(self, input_string: str, context: dict[str, Any] | None) -> tuple[list[Match], list[Match]]:
+    def _leading_matches(
+        self, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> tuple[list[Match], list[Match]]:
         """
         Computes matches and raw matches one at a time, until the repeater is full or a match doesn't follow the
         previous one.
@@ -312,8 +303,8 @@ class ChainPart(BasePattern):
         matches: list[Match] = []
         raw_matches: list[Match] = []
         pattern = self.pattern
-        previous_end = None if self._is_chain_start else 0
-        for match_index, match in enumerate(pattern._match(pattern.patterns[0], input_string, context)):
+        previous_end = None if self._is_chain_start else start
+        for match_index, match in enumerate(pattern._match_from(pattern.patterns[0], input_string, start, context)):
             raw_matches.append(match)
             # A validator may move the match, so its position is read once processed.
             matches.extend(pattern._process_matches(match, match_index))
@@ -324,12 +315,12 @@ class ChainPart(BasePattern):
             previous_end = match.initiator.raw_end
         return matches, raw_matches
 
-    def _truncate_repeater(self, matches: list[Match], input_string: str) -> list[Match]:
+    def _truncate_repeater(self, matches: list[Match], input_string: str, start: int) -> list[Match]:
         if not matches:
             return matches
 
         if not self._is_chain_start:
-            separator = input_string[0 : matches[0].initiator.raw_start]
+            separator = input_string[start : matches[0].initiator.raw_start]
             if separator:
                 return []
 

@@ -12,9 +12,11 @@ from rebulk.pattern import FunctionalPattern, RePattern, StringPattern
 from ..chain import Chain
 from ..match import Match
 from ..rebulk import Rebulk
-from ..validators import chars_surround
+from ..validators import chars_before, chars_surround
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from ..match import Matches
 
 
@@ -750,7 +752,145 @@ def test_chain_part_stops_at_a_gap() -> None:
     rebulk.chain().string("a").regex(r"\d", validator=validator).repeater("*")
 
     assert [m.raw for m in rebulk.matches("a12 3 4 5")] == ["a12"]
-    assert validated == [0, 1, 3]
+    assert validated == [1, 2, 4]
+
+
+def test_chain_validator_sees_the_preceding_character() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", validator=partial(chars_before, " "))
+
+    assert [m.span for m in rebulk.matches("12")] == [(0, 1)]
+    assert [m.span for m in rebulk.matches("12 3")] == [(0, 1), (3, 4)]
+
+
+def test_chain_part_validator_sees_the_preceding_character() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"[a-z ]").regex(r"\d", validator=partial(chars_before, " ")).repeater(1)
+
+    assert [m.raw for m in rebulk.matches(" 1")] == [" 1"]
+    assert "1" not in "".join(str(m.raw) for m in rebulk.matches("a1"))
+
+
+@pytest.mark.parametrize("pattern", [r"^\d", r"\b\d", r"(?<!\d)\d"])
+def test_chain_regex_sees_the_text_before_its_start(pattern: str) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(pattern).regex(r"\d").regex("x")
+
+    assert [m.span for m in rebulk.matches("23x")] == [(0, 3)]
+    assert not rebulk.matches("123x")
+
+
+def test_chain_part_regex_sees_the_text_before_the_part() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex("[a-]").regex(r"\b\d").regex(r"(?<=\d)x")
+
+    assert [m.span for m in rebulk.matches("a1x -1x")] == [(4, 7)]
+
+
+class _OverridingPattern(RePattern):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):
+            match.tags.append("overridden")
+            match.raw_start, match.raw_end = match.span
+            yield match
+
+
+class _InheritingPattern(_OverridingPattern):
+    pass
+
+
+class _OverridingMixin:
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):  # type: ignore[misc]
+            match.tags.append("overridden")
+            match.raw_start, match.raw_end = match.span
+            yield match
+
+
+class _MixedPattern(_OverridingMixin, RePattern):
+    pass
+
+
+@pytest.mark.parametrize("pattern_class", [_OverridingPattern, _InheritingPattern, _MixedPattern])
+def test_chain_part_uses_an_overridden_match(pattern_class: type[RePattern]) -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("ab").regex(r"\d")
+    part.pattern = pattern_class(r"(?P<digit>\d)", name="part", every=True)
+
+    (match,) = rebulk.matches("ab1")
+    (whole,) = match.children.named("part")
+    (digit,) = match.children.named("digit")
+    assert (whole.span, whole.tags, digit.span) == ((2, 3), ["overridden"], (2, 3))
+    assert (whole.raw_start, whole.raw_end) == (2, 3)
+
+
+def test_chain_string_part_with_a_start_option() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").string("b", start=3)
+
+    assert [m.span for m in rebulk.matches("ab ab")] == [(3, 5)]
+
+
+def _functional_digit(string: str) -> tuple[int, int] | None:
+    index = string.find("1")
+    return (index, index + 1) if index > -1 else None
+
+
+@pytest.mark.parametrize(
+    "add_part",
+    [
+        lambda chain, options: chain.regex(r"(?P<child>\d)", **options),
+        lambda chain, options: chain.string("1", **options),
+        lambda chain, options: chain.functional(_functional_digit, **options),
+        lambda chain, options: chain.chain(**options).regex(r"\d"),
+    ],
+    ids=["regex", "string", "functional", "chain"],
+)
+@pytest.mark.parametrize(
+    "option", ["validator", "pre_match_processor", "post_match_processor", "post_processor", "formatter"]
+)
+def test_chain_part_callables_get_positions_in_the_whole_string(
+    add_part: Callable[[Any, dict[str, Any]], Any], option: str
+) -> None:
+    seen: list[tuple[Any, ...]] = []
+
+    def read(match: Match) -> None:
+        for each in [match, *match.children]:
+            seen.append((each.span, each.input_string, each.raw))
+
+    def validator(match: Match) -> bool:
+        read(match)
+        return True
+
+    def processor(match: Match) -> Match:
+        read(match)
+        return match
+
+    def post_processor(matches: list[Match], pattern: Any) -> list[Match]:
+        for match in matches:
+            read(match)
+        return matches
+
+    def formatter(value: str) -> str:
+        seen.append(((3, 4), "xab1", value))
+        return value
+
+    callables: dict[str, Any] = {
+        "validator": validator,
+        "pre_match_processor": processor,
+        "post_match_processor": processor,
+        "post_processor": post_processor,
+        "formatter": formatter,
+    }
+    rebulk = Rebulk()
+    chain = rebulk.chain()
+    chain.string("ab")
+    add_part(chain, {option: callables[option]})
+
+    (match,) = rebulk.matches("xab1")
+    assert (match.span, match.value) == ((1, 4), "ab1")
+    assert match.children[-1].value == "1"
+    assert set(seen) == {((3, 4), "xab1", "1")}
 
 
 def test_chain_part_validator_sets_raw_end() -> None:
