@@ -339,8 +339,6 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         if processor:
             ret: Match = processor(match)
             if ret is not None:
-                if isinstance(ret, Match) and ret._chain_position is None:
-                    ret._chain_position = match._chain_position
                 return ret
         return match
 

@@ -33,7 +33,7 @@ def _next_position(match: Match) -> int:
         end, position = match._chain_position
         # The raw end differs when a validator has cut text off, which stays to be searched, or has set another one.
         if match.raw_end == end:
-            return position
+            return max(position, end)
     return match.raw_end
 
 
@@ -310,8 +310,10 @@ class ChainPart(BasePattern):
         else:
             matches, raw_matches = self._leading_matches(input_string, start, context)
 
-        matches = self._truncate_repeater(matches, input_string, start)
-        raw_matches = self._truncate_repeater(raw_matches, input_string, start)
+        # A processor may return new matches: they are followed by the text the raw ones consumed.
+        positions = {match.end: _next_position(match) for match in raw_matches if _next_position(match) > match.end}
+        matches = self._truncate_repeater(matches, input_string, start, positions)
+        raw_matches = self._truncate_repeater(raw_matches, input_string, start, positions)
 
         self._validate_repeater(raw_matches)
 
@@ -355,7 +357,9 @@ class ChainPart(BasePattern):
             previous_end = _next_position(match.initiator)
         return matches, raw_matches
 
-    def _truncate_repeater(self, matches: list[Match], input_string: str, start: int) -> list[Match]:
+    def _truncate_repeater(
+        self, matches: list[Match], input_string: str, start: int, positions: dict[int, int]
+    ) -> list[Match]:
         if not matches:
             return matches
 
@@ -366,7 +370,8 @@ class ChainPart(BasePattern):
 
         j = 1
         for i in range(len(matches) - 1):
-            separator = input_string[_next_position(matches[i].initiator) : matches[i + 1].initiator.raw_start]
+            position = _next_position(matches[i].initiator)
+            separator = input_string[positions.get(position, position) : matches[i + 1].initiator.raw_start]
             if separator:
                 break
             j += 1
