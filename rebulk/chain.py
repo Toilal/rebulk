@@ -66,10 +66,13 @@ class Chain(Pattern):
             chain_found = False
             current_chain_matches: list[Match] = []
             unseen_positions: list[tuple[Match, int]] = []
+            retry_position: int | None = None
             valid_chain = True
             for chain_part in self.parts:
                 try:
                     chain_part_matches, raw_chain_part_matches = chain_part._matches_from(input_string, offset, context)
+                    if retry_position is None and raw_chain_part_matches:
+                        retry_position = next_position(raw_chain_part_matches[0])
 
                     chain_found, offset = self._to_next_chain_part(
                         chain_part,
@@ -82,8 +85,8 @@ class Chain(Pattern):
                     )
                 except _InvalidChainException:
                     valid_chain = False
-                    if current_chain_matches:
-                        offset = next_position(current_chain_matches[0])
+                    if retry_position is not None:
+                        offset = retry_position
                     break
             if not chain_found:
                 break
