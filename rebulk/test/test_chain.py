@@ -1750,6 +1750,7 @@ def test_chain_with_an_optional_first_part_goes_on_after_a_refused_attempt() -> 
         ("ab", r"\w\w", "!", "xcd!", []),
         (r"\d\d", r"\dx", "", "12x", [(1, 3)]),
         (r"\d\d", r"\dx", "", "123x", [(0, 4)]),
+        (r"\d\d", "[a1]", "", "2122a", [(2, 5)]),
     ],
 )
 def test_chain_is_retried_where_another_of_its_leading_parts_is_found(
@@ -1761,6 +1762,27 @@ def test_chain_is_retried_where_another_of_its_leading_parts_is_found(
         part.string(last)
 
     assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.parametrize(
+    ("repeater", "input_string", "expected"),
+    [("{1}", "xabcd", [(1, 5)]), ("+", "cdxabef", [(0, 2), (3, 7)]), ("?", "xab", [(1, 3)])],
+)
+def test_chain_is_retried_inside_the_text_its_validator_refused(
+    repeater: str, input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain().string("ab").repeater("?")
+    chain.regex(r"\w\w", validator=lambda match: match.raw != "xa").repeater(repeater)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_goes_on_inside_the_longest_pattern_of_its_optional_part() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d\d", r"[12]a?").repeater("?").string("1").repeater("*")
+
+    assert (2, 5) in [m.span for m in rebulk.matches("222a1")]
 
 
 def test_chain_optional_first_part_refuses_its_first_match() -> None:
