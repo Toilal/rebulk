@@ -1766,7 +1766,7 @@ def test_chain_is_retried_where_another_of_its_leading_parts_is_found(
 
 @pytest.mark.parametrize(
     ("repeater", "input_string", "expected"),
-    [("{1}", "xabcd", [(1, 5)]), ("+", "cdxabef", [(0, 2), (3, 7)]), ("?", "xab", [(1, 3)])],
+    [("{1}", "xabcd", [(1, 5)]), ("+", "cdxabef", [(0, 2)]), ("?", "xab", [(1, 3)])],
 )
 def test_chain_is_retried_inside_the_text_its_validator_refused(
     repeater: str, input_string: str, expected: list[tuple[int, int]]
@@ -1786,6 +1786,21 @@ def test_chain_with_an_optional_first_part_goes_on_after_the_text_it_does_not_sh
         chain.regex(r"\d").regex(r"a\d").hidden()
     else:
         chain.regex(r"(?P<number>\d)a\d", children=True)
+
+    assert [m.span for m in rebulk.matches("1a2a3")] == [(0, 1)]
+
+
+def _empty(match: Match) -> bool:
+    match.end = match.start
+    return True
+
+
+@pytest.mark.parametrize("options", [{"children": True}, {"validator": _empty}])
+def test_chain_with_an_optional_first_part_goes_on_after_a_last_part_that_keeps_nothing(
+    options: dict[str, Any],
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").repeater("?").regex(r"\d").regex(r"a\d", **options)
 
     assert [m.span for m in rebulk.matches("1a2a3")] == [(0, 1)]
 

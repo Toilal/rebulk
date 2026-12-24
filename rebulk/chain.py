@@ -163,10 +163,8 @@ class Chain(Pattern):
                     break
                 offset = positions[0]
             attempt_start = offset
-            free_from = attempt_start + 1
             chain_found = False
             current_chain_matches: list[Match] = []
-            kept_ends: list[int] = []
             unseen_positions: list[tuple[Match, int]] = []
             retry_position: int | None = None
             valid_chain = True
@@ -182,7 +180,6 @@ class Chain(Pattern):
                             (match.initiator.raw_start, next_position(match)) for match in raw_chain_part_matches
                         )
 
-                    kept_ends.extend(next_position(match.initiator) for match in chain_part_matches)
                     chain_found, offset = self._to_next_chain_part(
                         chain_part,
                         chain_part_matches,
@@ -199,19 +196,18 @@ class Chain(Pattern):
                     break
             if not chain_found and not leading_parts:
                 break
+            # A validator may move the end of a match back: the next attempt still has to start further.
+            offset = max(offset, attempt_start + 1)
+            retries = [position for position in {offset, *positions, *retries} if position > attempt_start]
             if current_chain_matches and valid_chain:
                 for match, position in unseen_positions:
                     match._chain_position = match.end, position
-                free_from = max(free_from, *kept_ends)
                 yield self._build_chain_match(current_chain_matches, input_string)
             elif contiguous:
                 break
-            # A validator may move the end of a match back: the next attempt still has to start further.
-            offset = max(offset, attempt_start + 1)
-            if leading_parts:
-                # The text consumed but not kept may hide the position where another leading part is found.
-                retries = [position for position in {offset, *positions, *retries} if position >= free_from]
-                offset = min([offset, *retries])
+            else:
+                # The text consumed may hide the position where another leading part is found.
+                offset = min(retries)
 
     def _to_next_chain_part(
         self,
