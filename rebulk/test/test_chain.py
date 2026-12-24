@@ -1281,6 +1281,42 @@ def test_nested_chain_repeats_when_its_processor_returns_a_new_match() -> None:
     assert [m.span for m in match.children] == [(0, 1), (2, 3), (4, 5)]
 
 
+def _keep_raw_span(match: Match) -> bool:
+    match.raw_start, match.raw_end = match.span
+    return True
+
+
+def _keep_raw_span_and_cut(match: Match) -> bool:
+    match.raw_end = match.end
+    match.end -= 1
+    return True
+
+
+@pytest.mark.parametrize("validator", [_keep_raw_span, _keep_raw_span_and_cut])
+def test_nested_chain_goes_on_from_the_raw_end_of_its_last_part_when_its_validator_keeps_its_raw_end(
+    validator: Callable[[Match], bool],
+) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(validator=validator).regex(r"\d+-?", validator=_consume_dash)
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches("12-x")] == [(0, 4)]
+
+
+def test_nested_chain_goes_on_from_the_raw_end_its_validator_sets() -> None:
+    def consume_first(match: Match) -> bool:
+        match.raw_end = match.start + 1
+        return True
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(validator=consume_first).regex(r"\d+-?", validator=_consume_dash)
+    outer.string("2-x")
+
+    assert [m.span for m in rebulk.matches("12-x")] == [(0, 4)]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts

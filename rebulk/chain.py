@@ -29,10 +29,10 @@ def _next_position(match: Match) -> int:
     """
     Position from which a chain goes on after a match: the next repetition, the next part and the next attempt.
     """
-    if match._raw_end is None and match._chain_position is not None:
+    if match._chain_position is not None:
         end, position = match._chain_position
-        # The end of the match differs when its validator has cut text off, which stays to be searched.
-        if match.end == end:
+        # The raw end differs when a validator has cut text off, which stays to be searched, or has set another one.
+        if match.raw_end == end:
             return position
     return match.raw_end
 
