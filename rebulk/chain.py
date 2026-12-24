@@ -25,6 +25,76 @@ class _InvalidChainException(Exception):
     """
 
 
+class _LeadingParts:
+    """
+    Searches the parts a chain may start with: its first required part, and the optional ones before it.
+
+    The position where a part is first found is kept until the chain has passed it.
+    """
+
+    def __init__(self, input_string: str, context: dict[str, Any] | None) -> None:
+        self._input_string = input_string
+        self._context = context
+        self._found: dict[ChainPart, tuple[int, list[int]]] = {}
+
+    def positions(self, chain: Chain, start: int) -> list[int]:
+        """
+        Positions where the leading parts of a chain are first found, in order.
+        """
+        return sorted({position for part in chain._leading_parts for position in self._part_positions(part, start)})
+
+    def _part_positions(self, part: ChainPart, start: int) -> list[int]:
+        pattern = part.pattern
+        if _is_searched_as_chain(pattern):
+            return self.positions(pattern, start)
+
+        searched_from, positions = self._found.get(part, (start + 1, []))
+        if searched_from <= start and (
+            positions == [start] or (not _depends_on_start(pattern) and (not positions or positions[0] > start))
+        ):
+            return positions
+
+        found = [self._search(pattern, base_pattern, start) for base_pattern in pattern.patterns]
+        positions = sorted(match.raw_start for matches in found for match in itertools.islice(matches, 1))[:1]
+        self._found[part] = start, positions
+        return positions
+
+    def _search(self, pattern: Pattern, base_pattern: Any, start: int) -> Iterator[Match]:
+        matches = pattern._match_from(base_pattern, self._input_string, start, self._context)
+        # A function may return its matches in any order.
+        return iter(sorted(matches, key=lambda match: match.raw_start)) if _depends_on_start(pattern) else matches
+
+    def matches_at(self, part: ChainPart, position: int) -> tuple[list[Match], list[Match]]:
+        """
+        Computes matches and raw matches of a leading part expected at a position.
+        """
+        pattern = part.pattern
+        found: Iterator[Match] = iter(())
+        searched_from = position
+        is_found = self._part_positions(part, position)[:1] == [position]
+        if is_found and _is_searched_as_chain(pattern):
+            found = pattern._attempts_from(self._input_string, position, self._context, self, contiguous=True)
+            is_found = not part._needs_every_match or next(found, None) is not None
+        elif is_found:
+            searched_from = self._found[part][0] if _depends_on_start(pattern) else position
+            found = self._search(pattern, pattern.patterns[0], searched_from)
+        if not is_found:
+            part._validate_repeater([])
+            return [], []
+        return part._matches_from(self._input_string, position, self._context, found, searched_from)
+
+
+def _is_searched_as_chain(pattern: Pattern) -> bool:
+    return type(pattern)._match_from is Chain._match_from
+
+
+def _depends_on_start(pattern: Pattern) -> bool:
+    """
+    Check if a pattern is only given the text that follows the position it is searched from.
+    """
+    return type(pattern)._match_from is Pattern._match_from
+
+
 class Chain(Pattern):
     """
     Definition of a pattern chain to search for.
@@ -60,8 +130,37 @@ class Chain(Pattern):
     def _match_from(
         self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
     ) -> Iterator[Match]:
+        return self._attempts_from(input_string, start, context, _LeadingParts(input_string, context))
+
+    @property
+    def _leading_parts(self) -> list[ChainPart]:
+        """
+        Parts a match may start with: the first required one, and the optional ones before it.
+        """
+        optional = itertools.takewhile(lambda part: not part.repeater_start, self.parts)
+        return self.parts[: len(list(optional)) + 1]
+
+    def _attempts_from(
+        self,
+        input_string: str,
+        start: int,
+        context: dict[str, Any] | None,
+        leading: _LeadingParts,
+        contiguous: bool = False,
+    ) -> Iterator[Match]:
+        """
+        Computes unprocessed matches from a position of the input, up to the first attempt giving none if contiguous.
+        """
+        # A single leading part is searched further by the attempt itself.
+        leading_parts = self._leading_parts if contiguous or len(self._leading_parts) > 1 else []
+        positions: list[int] = []
         offset = start
         while offset < len(input_string):
+            if leading_parts:
+                positions = leading.positions(self, offset)
+                if not positions:
+                    break
+                offset = positions[0]
             attempt_start = offset
             chain_found = False
             current_chain_matches: list[Match] = []
@@ -70,7 +169,11 @@ class Chain(Pattern):
             valid_chain = True
             for chain_part in self.parts:
                 try:
-                    chain_part_matches, raw_chain_part_matches = chain_part._matches_from(input_string, offset, context)
+                    chain_part_matches, raw_chain_part_matches = (
+                        leading.matches_at(chain_part, offset)
+                        if chain_part in leading_parts
+                        else chain_part._matches_from(input_string, offset, context)
+                    )
                     if retry_position is None and raw_chain_part_matches:
                         _, retry_position = min(
                             (match.initiator.raw_start, next_position(match)) for match in raw_chain_part_matches
@@ -88,14 +191,17 @@ class Chain(Pattern):
                 except _InvalidChainException:
                     valid_chain = False
                     if retry_position is not None:
-                        offset = retry_position
+                        # The text consumed may hide the position where another leading part is found.
+                        offset = min([retry_position, *positions[1:]])
                     break
-            if not chain_found:
+            if not chain_found and not leading_parts:
                 break
             if current_chain_matches and valid_chain:
                 for match, position in unseen_positions:
                     match._chain_position = match.end, position
                 yield self._build_chain_match(current_chain_matches, input_string)
+            elif contiguous:
+                break
             # A validator may move the end of a match back: the next attempt still has to start further.
             offset = max(offset, attempt_start + 1)
 
@@ -281,15 +387,26 @@ class ChainPart(BasePattern):
         return matches
 
     def _matches_from(
-        self, input_string: str, start: int, context: dict[str, Any] | None
+        self,
+        input_string: str,
+        start: int,
+        context: dict[str, Any] | None,
+        found: Iterator[Match] | None = None,
+        searched_from: int | None = None,
     ) -> tuple[list[Match], list[Match]]:
         """
         Computes matches and raw matches of this part, from the position the chain has reached.
+
+        They may be already found, by a search from a position before this one.
         """
         if self._needs_every_match:
-            matches, raw_matches = self.pattern._matches_from(input_string, start, context)
+            matches, raw_matches = self.pattern._matches_from(
+                input_string, start if searched_from is None else searched_from, context
+            )
         else:
-            matches, raw_matches = self._leading_matches(input_string, start, context)
+            if found is None:
+                found = self.pattern._match_from(self.pattern.patterns[0], input_string, start, context)
+            matches, raw_matches = self._leading_matches(found, input_string, start)
 
         # Emptied matches are missing from the matches, but their text is no gap between the other ones.
         emptied = {
@@ -321,7 +438,7 @@ class ChainPart(BasePattern):
         )
 
     def _leading_matches(
-        self, input_string: str, start: int, context: dict[str, Any] | None
+        self, found: Iterator[Match], input_string: str, start: int
     ) -> tuple[list[Match], list[Match]]:
         """
         Computes matches and raw matches one at a time, until the repeater is full or a match doesn't follow the
@@ -331,7 +448,7 @@ class ChainPart(BasePattern):
         raw_matches: list[Match] = []
         pattern = self.pattern
         previous_end = None if self._is_chain_start else start
-        for match_index, match in enumerate(pattern._match_from(pattern.patterns[0], input_string, start, context)):
+        for match_index, match in enumerate(found):
             raw_matches.append(match)
             # A validator may move the match, so its position is read once processed.
             matches.extend(pattern._process_matches(match, match_index))

@@ -152,6 +152,18 @@ follow the previous one: do not rely on its `validator` or `formatter` being cal
 every match in the string. A part with several patterns, a `pre_match_processor`, a
 `post_match_processor` or a `post_processor` always searches the whole rest of the string.
 
+A chain that starts with optional parts (`?`, `*`, `{,m}`) is found with or without them: it starts
+where the first of these parts, or of the required part that follows them, is found. Only the ones
+found where they are expected are validated and processed. The function of a functional part may be
+called several times on the same text to find this position.
+
+```python
+>>> r = Rebulk().chain().string('a').repeater('?').string('b').close()
+>>> r.matches("b ab")
+[<b:(0, 1)>, <ab:(2, 4)>]
+
+```
+
 Each part is searched from the end of the previous one, in the whole string: its validators,
 formatters and processors get positions in the whole string, `\b` and lookbehinds see the text
 before the part, and `^` only matches at the start of the string, or of a line with

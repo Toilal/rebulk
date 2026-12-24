@@ -1699,6 +1699,271 @@ def test_chain_is_retried_after_its_whole_first_match_with_or_without_children(c
     assert [m.span for m in rebulk.matches("1234x")] == [(2, 5)]
 
 
+@pytest.mark.parametrize("repeater", ["?", "*"])
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        (" b", [(1, 2)]),
+        ("b b", [(0, 1), (2, 3)]),
+        ("b ab", [(0, 1), (2, 4)]),
+        ("ab b a", [(0, 2), (3, 4)]),
+        ("a", []),
+    ],
+)
+def test_chain_is_found_without_its_optional_first_part(
+    repeater: str, input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").repeater(repeater).string("b")
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.parametrize(
+    ("last_repeater", "expected"),
+    [
+        ("{1}", [(2, 3), (4, 6), (7, 10), (11, 13)]),
+        ("?", [(0, 1), (2, 3), (4, 6), (7, 10), (11, 13), (14, 15)]),
+    ],
+)
+def test_chain_starts_from_the_earliest_of_its_optional_parts(
+    last_repeater: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").repeater("?").string("b").repeater("*").string("c").repeater(last_repeater)
+
+    assert [m.span for m in rebulk.matches("b c bc abc ac a")] == expected
+
+
+def test_chain_with_an_optional_first_part_goes_on_after_a_refused_attempt() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").repeater("?").string("b").string("c")
+
+    assert [m.span for m in rebulk.matches("a b ab bc abc")] == [(7, 9), (10, 13)]
+
+
+@pytest.mark.parametrize(
+    ("optional", "required", "last", "input_string", "expected"),
+    [
+        ("ab", r"\w\w", "!", "xabcd!", [(1, 6)]),
+        ("ab", r"\w\w", "!", "abcd!", [(0, 5)]),
+        ("ab", r"\w\w", "!", "xcd!", []),
+        (r"\d\d", r"\dx", "", "12x", [(1, 3)]),
+        (r"\d\d", r"\dx", "", "123x", [(0, 4)]),
+    ],
+)
+def test_chain_is_retried_where_another_of_its_leading_parts_is_found(
+    optional: str, required: str, last: str, input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().regex(optional).repeater("?").regex(required)
+    if last:
+        part.string(last)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_optional_first_part_refuses_its_first_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", validator=lambda match: match.raw != "1").repeater("*").string("x")
+
+    assert [m.span for m in rebulk.matches("x 123x 1x")] == [(0, 1), (3, 6), (8, 9)]
+
+
+def test_chain_optional_first_part_match_is_moved_by_its_validator() -> None:
+    def trim(match: Match) -> bool:
+        match.start += 1
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"-\d", validator=trim).repeater("?").string("x")
+
+    assert [m.span for m in rebulk.matches("x -1x")] == [(0, 1), (3, 5)]
+
+
+@pytest.mark.parametrize(
+    ("patterns", "last", "expected"),
+    [
+        (("12", "1"), "2x", [(0, 3)]),
+        (("12", "1"), "x", []),
+        (("1", "12"), "2x", []),
+        (("1", "12"), "x", [(0, 3)]),
+    ],
+)
+@pytest.mark.parametrize("optional", [False, True])
+def test_chain_part_with_several_patterns_goes_on_after_the_last_declared(
+    patterns: tuple[str, str], last: str, expected: list[tuple[int, int]], optional: bool
+) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain()
+    if optional:
+        chain = chain.string("a").repeater("?")
+    chain.string(*patterns).string(last)
+
+    assert [m.span for m in rebulk.matches("12x")] == expected
+
+
+@pytest.mark.parametrize(
+    ("refused", "emptied", "expected"), [("2", "", ["1"]), ("", "2", ["1", "3"]), ("1", "", ["2", "3"])]
+)
+def test_chain_optional_first_part_keeps_its_consecutive_matches(
+    refused: str, emptied: str, expected: list[str]
+) -> None:
+    def validator(match: Match) -> bool:
+        raw = match.raw
+        if raw == emptied:
+            match.end = match.start
+        return raw != refused
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", name="digit", validator=validator).repeater("*").string("x")
+
+    (match,) = rebulk.matches("123x")
+    assert match.end == 4
+    assert [m.value for m in match.children.named("digit")] == expected
+
+
+@pytest.mark.parametrize("options", [{}, {"post_processor": lambda matches, pattern: matches}])
+def test_chain_optional_first_part_is_a_chain(options: dict[str, Any]) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(**options).regex(r"\d").repeater("?").string("a").close()
+    outer._chain.parts[0].repeater("?")
+    outer.string("b")
+
+    assert [m.span for m in rebulk.matches("b a ab 1b 1ab")] == [(0, 1), (4, 6), (8, 9), (10, 13)]
+
+
+def test_chain_optional_first_part_is_a_chain_found_inside_a_refused_attempt() -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(r"\d\d").string("x").close()
+    outer._chain.parts[0].repeater("?")
+    outer.regex(r"\d")
+
+    assert [m.span for m in rebulk.matches("123x4")] == [(0, 1), (1, 5)]
+
+
+def _find_after_dash(string: str) -> tuple[int, int] | None:
+    dash = string.find("-a")
+    return (dash + 1, dash + 2) if dash >= 0 else None
+
+
+def _find_at_start(string: str) -> tuple[int, int] | None:
+    return (0, 1) if string.startswith("a") else None
+
+
+@pytest.mark.parametrize("options", [{}, {"post_processor": lambda matches, pattern: matches}])
+@pytest.mark.parametrize(
+    ("function", "input_string", "expected"),
+    [(_find_after_dash, "b-ab", [(0, 1), (2, 4)]), (_find_at_start, "bab", [(0, 1), (1, 3)])],
+)
+def test_chain_optional_first_part_is_a_function(
+    function: Callable[[str], tuple[int, int] | None],
+    input_string: str,
+    expected: list[tuple[int, int]],
+    options: dict[str, Any],
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().functional(function, **options).repeater("?").string("b")
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def _find_from_right_to_left(string: str) -> list[tuple[int, int]]:
+    return [match.span() for match in re.finditer("a", string)][::-1]
+
+
+def _find_longest_first(string: str) -> list[tuple[int, int]]:
+    return sorted((match.span() for match in re.finditer("long|a", string)), key=lambda span: span[0] - span[1])
+
+
+@pytest.mark.parametrize(
+    ("function", "repeater", "input_string", "expected"),
+    [
+        (_find_from_right_to_left, "*", "aab b ab", [(0, 3), (4, 5), (6, 8)]),
+        (_find_from_right_to_left, "?", "aab", [(1, 3)]),
+        (_find_longest_first, "?", "ab longb", [(0, 2), (3, 8)]),
+        (_find_longest_first, "*", "alongb", [(0, 6)]),
+        (
+            lambda string: [(0, 1), (0, 2), (2, 3), (3, 4)] if string.startswith("aaaa") else [],
+            "*",
+            "aaaab",
+            [(0, 5)],
+        ),
+    ],
+)
+def test_chain_optional_first_part_is_a_function_returning_matches_in_any_order(
+    function: Callable[[str], list[tuple[int, int]]],
+    repeater: str,
+    input_string: str,
+    expected: list[tuple[int, int]],
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().functional(function).repeater(repeater).string("b")
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_optional_part_is_found_before_the_end_of_a_refused_attempt() -> None:
+    def function(string: str) -> list[tuple[int, int]]:
+        return [(0, 1), (1, 2)] if string.startswith("a") else []
+
+    rebulk = Rebulk()
+    rebulk.chain().functional(function).repeater("*").string("c").repeater("?").string("cz")
+
+    assert [m.span for m in rebulk.matches("accz")] == [(1, 4)]
+
+
+def _count_optional_first_part_calls(length: int, nested: bool, text: str) -> tuple[int, int]:
+    validated = 0
+
+    def validator(match: Match) -> bool:
+        nonlocal validated
+        validated += 1
+        return True
+
+    rebulk = Rebulk().defaults(validator=validator)
+    chain: Any = rebulk.chain()
+    if nested:
+        chain.chain().defaults(validator=validator).string("a").string("x")
+    else:
+        chain.string("a")
+    chain._chain.parts[0].repeater("?")
+    chain.string("b")
+
+    return len(rebulk.matches(text * length)), validated
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(("text", "kept"), [("b ", 1), ("a b ", 1), ("a ", 0), ("a", 0)])
+def test_chain_calls_grow_with_its_string_when_its_first_part_is_optional(nested: bool, text: str, kept: int) -> None:
+    matches, validated = _count_optional_first_part_calls(50, nested, text)
+    assert matches == 50 * kept
+    assert validated
+
+    assert _count_optional_first_part_calls(200, nested, text) == (4 * matches, 4 * validated)
+
+
+def test_chain_searches_a_distant_optional_first_part_once() -> None:
+    searched: list[int] = []
+
+    class CountingPattern(RePattern):
+        def _match_from(
+            self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+        ) -> Iterator[Match]:
+            searched.append(start)
+            return super()._match_from(pattern, input_string, start, context)
+
+    rebulk = Rebulk()
+    part = rebulk.chain().string("a").repeater("?")
+    part.pattern = CountingPattern("a")
+    part.string("b")
+
+    assert len(rebulk.matches("b " * 50 + "ab")) == 51
+    assert searched == [0, 100]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts
