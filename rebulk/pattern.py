@@ -651,6 +651,9 @@ def _move_match(match: Match, input_string: str, offset: int) -> None:
         match._raw_start += offset
     if match._raw_end is not None:
         match._raw_end += offset
+    if match._chain_position is not None:
+        end, position = match._chain_position
+        match._chain_position = end + offset, position + offset
     if match.children:
         children = list(match.children)
         for child in children:

@@ -1101,6 +1101,142 @@ def test_chain_part_validator_sets_raw_end() -> None:
     assert [(m.value, m.span) for m in rebulk.matches("1-2-")] == [("1", (0, 1)), ("2", (2, 3))]
 
 
+def _consume_dash(match: Match) -> bool:
+    if str(match.raw).endswith("-"):
+        match.raw_end = match.end
+        match.end -= 1
+    return True
+
+
+def test_nested_chain_goes_on_from_the_raw_end_of_its_last_part() -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(r"\d-?", validator=_consume_dash)
+    outer.string("x")
+
+    (match,) = rebulk.matches("1-x")
+    assert (match.value, match.span) == ("1-x", (0, 3))
+    nested = match.children[1]
+    assert (nested.value, nested.raw, nested.span) == ("1", "1", (0, 1))
+    assert (nested.raw_start, nested.raw_end) == (0, 1)
+
+
+def test_nested_chain_repeats_from_the_raw_end_of_its_last_part() -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(r"\d-?", validator=_consume_dash)
+    outer._chain.parts[0].repeater("+")
+
+    assert [(m.value, m.span) for m in rebulk.matches("1-2-3 4")] == [("1-2-3", (0, 5)), ("4", (6, 7))]
+
+
+def test_nested_chain_is_retried_from_the_raw_end_of_its_last_part() -> None:
+    searched: list[int] = []
+
+    def search(string: str) -> tuple[int, int] | None:
+        searched.append(len(string))
+        return (0, 2) if string.startswith("1-") else None
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().functional(search, validator=_consume_dash)
+    outer.string("x")
+
+    assert not rebulk.matches("1-1-")
+    assert 3 not in searched
+
+
+def test_deeply_nested_chain_goes_on_from_the_raw_end_of_its_last_part() -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().chain().regex(r"\d-?", validator=_consume_dash)
+    outer.string("x")
+
+    assert [(m.value, m.span) for m in rebulk.matches("1-x")] == [("1-x", (0, 3))]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "options"),
+    [
+        (r"(?P<digit>\d)-?", {"validator": {"__parent__": _consume_dash}, "validate_all": True, "children": True}),
+        (r"(?P<digit>\d)-?", {"validator": {"__parent__": _consume_dash}, "every": True}),
+        (r"(?P<digit>\d-?)", {"validator": {"digit": _consume_dash}, "children": True}),
+    ],
+)
+def test_nested_chain_goes_on_from_the_raw_end_of_a_part_with_children(pattern: str, options: dict[str, Any]) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(pattern, **options)
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches("1-x")] == [(0, 3)]
+
+
+@pytest.mark.parametrize(("input_string", "expected"), [("1-2-x", []), ("1-22x", [(0, 5)])])
+def test_nested_chain_shortened_goes_on_from_the_parts_left(input_string: str, expected: list[tuple[int, int]]) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(validator=lambda match: len(match.children) == 1).regex(r"\d-?", validator=_consume_dash).repeater("+")
+    outer.regex(r"2+x")
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_nested_chain_refused_goes_on_from_the_raw_end_of_its_last_part() -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(validator=lambda match: False).regex(r"\d-?", validator=_consume_dash).repeater("+")
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches("1-2-x")] == [(4, 5)]
+
+
+def test_nested_chain_with_a_raw_end_before_its_end_goes_on_from_its_end() -> None:
+    def drop_dash(match: Match) -> bool:
+        match.raw_end = match.end - 1
+        return True
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(r"\d-", validator=drop_dash)
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches("1-x")] == [(0, 3)]
+
+
+def test_nested_chain_cut_by_its_validator_goes_on_from_its_new_end() -> None:
+    def keep_first(match: Match) -> bool:
+        match.end = match.start + 1
+        return True
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain(validator=keep_first).regex(r"\d+-?", validator=_consume_dash)
+    outer.regex(r"\d-x")
+
+    assert [m.span for m in rebulk.matches("12-x")] == [(0, 4)]
+
+
+def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
+    nested = _OverridingChain(name="part")
+    nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts
+    rebulk = Rebulk()
+    outer = rebulk.chain().string("ab")
+    outer.string("1").pattern = nested
+    outer.string("x")
+
+    assert [m.span for m in rebulk.matches("ab1-x")] == [(0, 5)]
+
+
+def test_nested_chain_without_raw_end_goes_on_from_its_end() -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(r"(?P<digit>\d)-?", children=True)
+    outer.string("-x")
+
+    assert [m.span for m in rebulk.matches("1-x")] == [(0, 3)]
+
+
 def _trim_dashes(match: Match) -> bool:
     start, end = match.span
     match.raw_start, match.raw_end = start, end
