@@ -310,8 +310,9 @@ class ChainPart(BasePattern):
         else:
             matches, raw_matches = self._leading_matches(input_string, start, context)
 
-        # A processor may return new matches: they are followed by the text the raw ones consumed.
-        positions = {match.end: _next_position(match) for match in raw_matches if _next_position(match) > match.end}
+        # A processor may return new matches: they are followed by the text the raw ones consumed. An emptied match
+        # ends where the previous one does, which has not consumed its text.
+        positions = {match.end: _next_position(match) for match in raw_matches if match.end > match.start}
         matches = self._truncate_repeater(matches, input_string, start, positions)
         raw_matches = self._truncate_repeater(raw_matches, input_string, start, positions)
 
@@ -370,8 +371,11 @@ class ChainPart(BasePattern):
 
         j = 1
         for i in range(len(matches) - 1):
-            position = _next_position(matches[i].initiator)
-            separator = input_string[positions.get(position, position) : matches[i + 1].initiator.raw_start]
+            initiator = matches[i].initiator
+            position = _next_position(initiator)
+            if position == initiator.end:
+                position = positions.get(position, position)
+            separator = input_string[position : matches[i + 1].initiator.raw_start]
             if separator:
                 break
             j += 1
