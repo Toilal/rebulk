@@ -166,6 +166,7 @@ called several times on the same text to find this position.
 
 When the `validator` of a chain refuses its match, it is called again on shorter ones: the last thing
 its parts matched is left out, one repetition at a time, until the validator accepts or nothing is left.
+A `pre_match_processor` of the chain is given each shorter match too, before the validator.
 The chain then goes on after the match it returns, so the text left out is searched again. When every
 shorter match is refused, it goes on after the whole one.
 

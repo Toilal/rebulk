@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 from __future__ import annotations
 
+import copy
 import re
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -10,14 +11,12 @@ import pytest
 from rebulk.pattern import FunctionalPattern, Pattern, RePattern, StringPattern
 
 from ..chain import Chain
-from ..match import Match
+from ..match import Match, Matches
 from ..rebulk import Rebulk
 from ..validators import chars_before, chars_surround
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    from ..match import Matches
 
 
 def test_chain_close() -> None:
@@ -977,17 +976,73 @@ def test_chain_shortened_match_forgets_what_its_validator_set_on_the_refused_one
     assert [(match.span, match.raw_end) for match in rebulk.matches("123")] == [((0, end), end)]
 
 
-def test_chain_is_shortened_when_its_processor_returns_a_new_match() -> None:
-    def processor(match: Match) -> Match:
-        new_match = Match(match.start, match.end, input_string=match.input_string)
-        new_match.children = match.children
-        return new_match
+def _trim_dash(match: Match) -> bool:
+    if match.raw and match.raw.endswith("-"):
+        match.raw_end = match.end
+        match.end -= 1
+    return True
 
+
+@pytest.mark.parametrize(
+    ("patterns", "input_string", "expected"),
+    [
+        (("b-", "a"), "ab-c", [(0, 4)]),
+        (("a", "b-"), "ab-c", [(0, 4)]),
+        (("a-", "b"), "a-bc", [(0, 4)]),
+        (("b-", "b"), "b-c", [(0, 3)]),
+        (("b", "b-"), "b-c", [(0, 3)]),
+    ],
+)
+def test_nested_chain_goes_on_after_the_text_of_the_pattern_that_ends_it(
+    patterns: tuple[str, ...], input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(*patterns, validator=_trim_dash)
+    outer.string("c")
+
+    assert [match.span for match in rebulk.matches(input_string)] == expected
+
+
+def _return_new_match(match: Match) -> Match:
+    new_match = Match(match.start, match.end, input_string=match.input_string)
+    new_match.children = match.children
+    return new_match
+
+
+def _copy_children(match: Match) -> None:
+    match.children = Matches([copy.copy(child) for child in match.children], match.input_string)
+
+
+@pytest.mark.parametrize("processor", [_return_new_match, _copy_children, copy.copy, copy.deepcopy, lambda match: None])
+def test_chain_is_shortened_whatever_its_processor_returns(processor: Callable[[Match], Any]) -> None:
     rebulk = Rebulk()
     chain = rebulk.chain(pre_match_processor=processor, validator=lambda match: match.end - match.start == 2)
     chain.regex(r"\d").repeater("+")
 
-    assert [match.raw for match in rebulk.matches("1234")] == ["12", "34"]
+    assert [match.span for match in rebulk.matches("1234")] == [(0, 2), (2, 4)]
+
+
+def test_chain_processor_is_given_each_shorter_match() -> None:
+    def processor(match: Match) -> None:
+        match.end -= 1
+
+    rebulk = Rebulk()
+    chain = rebulk.chain(pre_match_processor=processor, validator=lambda match: len(match) < 3)
+    chain.regex(r"\d-").repeater("+")
+
+    assert [match.span for match in rebulk.matches("1-2-3-")] == [(0, 1), (2, 3), (4, 5)]
+
+
+def test_chain_shortened_match_does_not_keep_the_tags_its_validator_added() -> None:
+    def validator(match: Match) -> bool:
+        match.tags.append(f"length{len(match)}")
+        return len(match) == 1
+
+    rebulk = Rebulk()
+    rebulk.chain(validator=validator, tags=["number"]).regex(r"\d").repeater("+")
+
+    assert [match.tags for match in rebulk.matches("12")] == [["number", "length1"], ["number", "length1"]]
 
 
 def _count_chain_calls(length: int, nested: bool) -> tuple[int, int, int]:
@@ -1204,6 +1259,18 @@ def test_chain_string_part_uses_an_overridden_match() -> None:
 
     (match,) = rebulk.matches("ab1")
     assert [(m.span, m.tags) for m in match.children.named("part")] == [((2, 3), ["overridden"])]
+
+
+def test_nested_chain_with_an_overridden_match_goes_on_from_the_end_of_its_shortened_match() -> None:
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain().string("xyz")
+    outer = outer._builder
+    nested = outer.chain(validator=lambda match: len(match.children) == 1)
+    nested._chain.__class__ = _OverridingChain
+    nested.regex(r"\d-", validator=_trim_dash).repeater("+")
+    outer.regex(r"\d-", validator=_trim_dash)
+
+    assert [match.span for match in rebulk.matches("xyz1-2-")] == [(0, 6)]
 
 
 def test_nested_chain_uses_an_overridden_match() -> None:

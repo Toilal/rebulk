@@ -216,10 +216,10 @@ class Chain(Pattern):
             offset = max(offset, attempt_start + 1)
             is_match = bool(current_chain_matches) and valid_chain
             if is_match:
-                steps_count = len(steps)
-                yield self._build_chain_match(current_chain_matches, steps, input_string)
-                if len(steps) < steps_count:
-                    offset = max(attempt_start + 1, *(step.offset for step in steps))
+                match = self._build_chain_match(current_chain_matches, steps, input_string)
+                yield match
+                if match._chain_steps is not steps:
+                    offset = max(attempt_start + 1, *(step.offset for step in match._chain_steps))
             elif contiguous:
                 break
             retries = [position for position in {offset, *positions, *retries} if position > attempt_start]
@@ -291,67 +291,76 @@ class Chain(Pattern):
         :return:
         :rtype:
         """
-        unprocessed = dict(vars(match))
+        built = self._state_of(match)
         if super()._process_match(match, match_index, child=child):
             return True
+        if child:
+            for _ in self._shorten(match, built):
+                if super()._process_match(match, match_index, child=child):
+                    return True
+        return False
 
+    def _accept_match(self, match: Match, match_index: int) -> Match | None:
+        built = self._state_of(match)
+        processed = self._process_match_processor(match, self.pre_match_processor)
+        if not processed:
+            return None
+        if self._process_match(processed, match_index):
+            return processed
+        for _ in self._shorten(match, built):
+            processed = self._process_match_processor(match, self.pre_match_processor)
+            if not isinstance(processed, Match) or processed.end <= processed.start:
+                continue
+            if self._process_match(processed, match_index):
+                return processed
+        return None
+
+    @staticmethod
+    def _state_of(match: Match) -> dict[str, Any]:
+        return {**vars(match), "tags": list(match.tags)}
+
+    def _shorten(self, match: Match, built: dict[str, Any]) -> Iterator[None]:
+        """
+        Turn a refused match into each shorter one, from the state it was built in, then back into the refused one.
+        """
         refused = dict(vars(match))
-        steps = match._chain_steps
-        kept = steps
+        kept: list[_ChainStep] = built["_chain_steps"]
         while kept:
             # Several patterns of a part may give their matches in another order than the one of the string.
             last_part = (step for step in kept if step.part is kept[-1].part)
             last = max(last_part, key=lambda step: (step.raw_start, step.offset))
             kept = [step for step in kept if step is not last]
-            dropped = {id(match_) for given in last.matches for match_ in (given, *given.children)}
-            children = [child_ for child_ in match.children if id(child_) not in dropped]
-            ends = [given.end for step in kept for given in step.matches]
-            if len(children) == len(match.children) or not ends:
-                continue
-            vars(match).update(unprocessed)
-            match.children = Matches(children, match.input_string)
-            match.end, match._raw_end = max(ends), None
-            match._chain_position = self._position_after(kept, match.end)
-            if match.end > match.start and super()._process_match(match, match_index, child=child):
-                steps[:] = kept
-                return True
-
+            matches = [given for step in kept for given in step.matches]
+            if last.matches and matches:
+                vars(match).update(built, tags=list(built["tags"]))
+                self._set_chain_matches(match, matches, kept)
+                yield
         vars(match).update(refused)
-        return False
-
-    @staticmethod
-    def _position_after(steps: list[_ChainStep], end: int) -> tuple[int, int] | None:
-        """
-        Position reached past the end of the last match of these steps, by it or by the steps after it.
-        """
-        for step in reversed(steps):
-            if step.position is not None:
-                return end, step.position
-            if step.matches:
-                break
-        return None
 
     def _build_chain_match(
         self, current_chain_matches: list[Match], steps: list[_ChainStep], input_string: str
     ) -> Match:
-        start: int | None = None
-        end: int | None = None
-        for match in current_chain_matches:
-            if start is None or start > match.start:
-                start = match.start
-            if end is None or end < match.end:
-                end = match.end
-        match = cast("Match", call(Match, start, end, pattern=self, input_string=input_string, **self._match_kwargs))
-        match._chain_position = self._position_after(steps, match.end)
-        match._chain_steps = steps
-        for chain_match in current_chain_matches:
-            if chain_match.children:
-                for child in chain_match.children:
-                    match.children.append(child)
-            if chain_match not in match.children:
-                match.children.append(chain_match)
-                chain_match.parent = match
+        match = cast("Match", call(Match, 0, 0, pattern=self, input_string=input_string, **self._match_kwargs))
+        self._set_chain_matches(match, current_chain_matches, steps)
         return match
+
+    def _set_chain_matches(self, match: Match, chain_matches: list[Match], steps: list[_ChainStep]) -> None:
+        match.start = min(chain_match.start for chain_match in chain_matches)
+        match.end = max(chain_match.end for chain_match in chain_matches)
+        match._raw_start = match._raw_end = None
+        positions = [step.position for step in steps if step.position is not None]
+        match._chain_position = (match.end, positions[-1]) if positions else None
+        match._chain_steps = steps
+        children: list[Match] = []
+        added: set[int] = set()
+        for chain_match in chain_matches:
+            children.extend(chain_match.children)
+            added.update(map(id, chain_match.children))
+            if id(chain_match) not in added:
+                children.append(chain_match)
+                added.add(id(chain_match))
+                chain_match.parent = match
+        match.children = Matches(children, match.input_string)
 
     def _chain_breaker_eval(self, matches: list[Match]) -> bool:
         return not self.chain_breaker or not self.chain_breaker(Matches(matches))

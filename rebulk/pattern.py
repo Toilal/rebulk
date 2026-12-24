@@ -346,10 +346,18 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             if ret is not None:
                 if positions and ret and ret is not match:
                     _keep_position(ret, positions)
-                if ret and not ret._chain_steps:
-                    ret._chain_steps = match._chain_steps
                 return ret
         return match
+
+    def _accept_match(self, match: Match, match_index: int) -> Match | None:
+        """
+        Pre process and validate an unprocessed match.
+        :param match:
+        :param match_index:
+        :return: The match to go on with, None when it is refused.
+        """
+        match = self._process_match_processor(match, self.pre_match_processor)
+        return match if match and self._process_match(match, match_index) else None
 
     def _process_matches(self, match: Match, match_index: int) -> Iterator[Match]:
         """
@@ -358,12 +366,10 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         :param match_index:
         :return: Process and dispatched matches.
         """
-        match = self._process_match_processor(match, self.pre_match_processor)
-        if not match:
+        accepted = self._accept_match(match, match_index)
+        if not accepted:
             return
-
-        if not self._process_match(match, match_index):
-            return
+        match = accepted
 
         for child in match.children:
             if not self._process_match(child, match_index, child=True):
@@ -715,6 +721,9 @@ def _move_match(match: Match, input_string: str, offset: int) -> None:
     if match._chain_position is not None:
         end, position = match._chain_position
         match._chain_position = end + offset, position + offset
+    for step in match._chain_steps:
+        if step.position is not None:
+            step.position += offset
     if match.children:
         children = list(match.children)
         for child in children:
