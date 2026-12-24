@@ -1217,6 +1217,35 @@ def test_nested_chain_cut_by_its_validator_goes_on_from_its_new_end() -> None:
     assert [m.span for m in rebulk.matches("12-x")] == [(0, 4)]
 
 
+@pytest.mark.parametrize("cut_twice", [False, True])
+def test_deeply_nested_chain_cut_by_its_validator_goes_on_from_its_new_end(cut_twice: bool) -> None:
+    def keep_first(match: Match) -> bool:
+        match.end = match.start + 1
+        return True
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    middle = outer.chain(**({"validator": keep_first} if cut_twice else {}))
+    middle.chain(validator=keep_first).regex(r"\d+-?", validator=_consume_dash)
+    outer.regex(r"\d-x")
+
+    assert [m.span for m in rebulk.matches("12-x")] == [(0, 4)]
+
+
+def test_deeply_nested_chain_goes_on_from_the_raw_end_its_validator_sets() -> None:
+    def keep_first(match: Match) -> bool:
+        match.raw_end = match.start + 2
+        match.end = match.start + 1
+        return True
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().chain(validator=keep_first).regex(r"\d+-?", validator=_consume_dash)
+    outer.string("3-x")
+
+    assert [m.span for m in rebulk.matches("123-x")] == [(0, 5)]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts

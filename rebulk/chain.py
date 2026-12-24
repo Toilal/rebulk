@@ -122,9 +122,9 @@ class Chain(Pattern):
 
                 if not chain_part.is_hidden:
                     grouped_matches = grouped_matches_dict.get(match_index, [])
-                    if any(_next_position(match) > match.end for match in (raw_match, *grouped_matches)):
-                        for match in grouped_matches:
-                            match._chain_position = match.end, offset
+                    is_raw_end_set = any(_next_position(match) > match.end for match in (raw_match, *grouped_matches))
+                    for match in grouped_matches:
+                        match._chain_position = (match.end, offset) if is_raw_end_set else None
                     if self._chain_breaker_eval(current_chain_matches + grouped_matches):
                         current_chain_matches.extend(grouped_matches)
         return chain_found, offset
