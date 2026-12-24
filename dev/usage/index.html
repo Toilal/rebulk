@@ -1007,6 +1007,11 @@ for the <code>Match</code>, and may yield multiple matches.</p>
 follow the previous one: do not rely on its <code>validator</code> or <code>formatter</code> being called for
 every match in the string. A part with several patterns, a <code>pre_match_processor</code>, a
 <code>post_match_processor</code> or a <code>post_processor</code> always searches the whole rest of the string.</p>
+<p>Each part is searched from the end of the previous one, in the whole string: its validators,
+formatters and processors get positions in the whole string, <code>\b</code> and lookbehinds see the text
+before the part, and <code>^</code> only matches at the start of the string, or of a line with
+<code>re.MULTILINE</code>. The function of a functional part, or a pattern
+class of your own that only overrides <code>_match</code>, receives the rest of the string only.</p>
 <h2 id="pattern-options">Pattern options<a class="headerlink" href="#pattern-options" title="Permanent link">&para;</a></h2>
 <p>All patterns accept the following keyword options.</p>
 <dl>
