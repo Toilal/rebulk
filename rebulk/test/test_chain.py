@@ -447,6 +447,39 @@ def test_chain_retried_after_its_first_match(input_string: str, expected: list[t
         assert "".join(child.raw or "" for child in match.children) == match.raw
 
 
+def _strip_spaces(match: Match) -> bool:
+    match.end = match.start + len((match.raw or "").rstrip(" "))
+    return True
+
+
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        (" 12 x", []),
+        (" 12", []),
+        ("12x", [((0, 3), "12x")]),
+        (" 12 34x", [((3, 7), " 34x")]),
+    ],
+)
+def test_chain_retried_further_than_an_emptied_child(
+    input_string: str, expected: list[tuple[tuple[int, int], str]]
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"( *)(\d)", children=True, validator={"__children__": _strip_spaces}).regex(r"\d").string("x")
+
+    assert [(match.span, match.raw) for match in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_chain_retried_further_than_an_emptied_part(hidden: bool) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r" |\d", validator=_strip_spaces).hidden(hidden).string("x", name="end")
+
+    matches = rebulk.matches(" 1 2x")
+
+    assert [match.end for match in matches] == [5]
+
+
 def test_chain_breaker() -> None:
     def chain_breaker(matches: Matches) -> bool:
         seasons = matches.named("season")

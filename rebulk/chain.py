@@ -58,6 +58,7 @@ class Chain(Pattern):
         chain_input_string = input_string
         offset = 0
         while offset < len(input_string):
+            attempt_start = offset
             chain_found = False
             current_chain_matches: list[Match] = []
             valid_chain = True
@@ -81,7 +82,9 @@ class Chain(Pattern):
                     valid_chain = False
                     if current_chain_matches:
                         offset = current_chain_matches[0].raw_end
-                        chain_input_string = input_string[offset:]
+                    # A validator may empty the matches: the next attempt still has to start further.
+                    offset = max(offset, attempt_start + 1)
+                    chain_input_string = input_string[offset:]
                     break
             if not chain_found:
                 break
