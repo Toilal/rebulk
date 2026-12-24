@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 from . import debug
 from .formatters import default_formatter
 from .loose import call, ensure_dict, ensure_list
-from .match import Match
+from .match import Match, Matches
 from .remodule import REGEX_ENABLED, re
 from .utils import find_all, get_first_defined, is_iterable
 from .validators import allways_true
@@ -153,6 +153,13 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         self.pre_match_processor = _callable_or_none(pre_match_processor)
         self.post_match_processor = _callable_or_none(post_match_processor)
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        # A class that only overrides _match must not inherit a _match_from that ignores it.
+        closest = next(class_ for class_ in cls.__mro__ if "_match" in vars(class_) or "_match_from" in vars(class_))
+        if "_match_from" not in vars(closest):
+            cls._match_from = Pattern._match_from  # type: ignore[method-assign]
+
     @property
     def log_level(self) -> int:
         """
@@ -193,19 +200,27 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         :rtype: iterator[Match]
         """
 
-        matches: list[Match] = []
-        raw_matches: list[Match] = []
-
-        for pattern in self.patterns:
-            for match_index, match in enumerate(self._match(pattern, input_string, context)):
-                raw_matches.append(match)
-                matches.extend(self._process_matches(match, match_index))
-
-        matches = self._post_process_matches(matches)
+        matches, raw_matches = self._matches_from(input_string, 0, context)
 
         if with_raw_matches:
             return matches, raw_matches
         return matches
+
+    def _matches_from(
+        self, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> tuple[list[Match], list[Match]]:
+        """
+        Computes all matches and raw matches found from a position of the input.
+        """
+        matches: list[Match] = []
+        raw_matches: list[Match] = []
+
+        for pattern in self.patterns:
+            for match_index, match in enumerate(self._match_from(pattern, input_string, start, context)):
+                raw_matches.append(match)
+                matches.extend(self._process_matches(match, match_index))
+
+        return self._post_process_matches(matches), raw_matches
 
     @property
     def _should_include_children(self) -> bool:
@@ -418,6 +433,32 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         :rtype: iterator[Match]
         """
 
+    def _match_from(
+        self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> Iterator[Match]:
+        """
+        Computes all unprocess matches for a given pattern, from a position of the input.
+
+        By default, `_match` is given the rest of the input, and its matches are moved to the whole input. A pattern
+        able to search from a position should override this method, to take into account what precedes it.
+
+        :param pattern: the pattern to use
+        :param input_string: the whole string to parse
+        :type input_string: str
+        :param start: the position to search from
+        :type start: int
+        :param context: the context
+        :type context: dict
+        :return: matches positioned in input_string
+        :rtype: iterator[Match]
+        """
+        if not start:
+            yield from self._match(pattern, input_string, context)
+            return
+        for match in self._match(pattern, input_string[start:], context):
+            _move_match(match, input_string, start)
+            yield match
+
     def __repr__(self) -> str:
         defined = ""
         if self.defined_at:
@@ -449,7 +490,16 @@ class StringPattern(Pattern):
         return self._match_kwargs
 
     def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
-        for index in find_all(input_string, pattern, **self._kwargs):
+        return StringPattern._match_from(self, pattern, input_string, 0, context)
+
+    def _match_from(
+        self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> Iterator[Match]:
+        options = self._kwargs
+        if start:
+            first = slice(options.get("start"), None).indices(len(input_string))[0]
+            options = {**options, "start": max(start, first)}
+        for index in find_all(input_string, pattern, **options):
             match = Match(index, index + len(pattern), pattern=self, input_string=input_string, **self._match_kwargs)
             if match:
                 yield match
@@ -500,11 +550,15 @@ class RePattern(Pattern):
         return self._match_kwargs
 
     def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        return RePattern._match_from(self, pattern, input_string, 0, context)
+
+    def _match_from(
+        self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> Iterator[Match]:
         names = {v: k for k, v in pattern.groupindex.items()}
-        for match_object in pattern.finditer(input_string):
-            start = match_object.start()
-            end = match_object.end()
-            main_match = Match(start, end, pattern=self, input_string=input_string, **self._match_kwargs)
+        for match_object in pattern.finditer(input_string, start):
+            match_start, match_end = match_object.span()
+            main_match = Match(match_start, match_end, pattern=self, input_string=input_string, **self._match_kwargs)
 
             if pattern.groups:
                 for i in range(1, pattern.groups + 1):
@@ -582,6 +636,26 @@ class FunctionalPattern(Pattern):
                     match = Match(*args, pattern=self, input_string=input_string, **kwargs)  # type: ignore[misc]
                     if match:
                         yield match
+
+
+def _move_match(match: Match, input_string: str, offset: int) -> None:
+    """
+    Move a match found in the end of a string, and its children, to their positions in the whole string.
+    """
+    match.input_string = input_string
+    match.start += offset
+    match.end += offset
+    if match._raw_start is not None:
+        match._raw_start += offset
+    if match._raw_end is not None:
+        match._raw_end += offset
+    if match.children:
+        children = list(match.children)
+        for child in children:
+            _move_match(child, input_string, offset)
+        match.children = Matches(children, input_string)
+    else:
+        match._children = None
 
 
 def filter_match_kwargs(kwargs: dict[str, Any], children: bool = False) -> dict[str, Any]:

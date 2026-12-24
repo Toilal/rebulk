@@ -151,6 +151,11 @@ follow the previous one: do not rely on its `validator` or `formatter` being cal
 every match in the string. A part with several patterns, a `pre_match_processor`, a
 `post_match_processor` or a `post_processor` always searches the whole rest of the string.
 
+Each part is searched from the end of the previous one, in the whole string: its validators,
+formatters and processors get positions in the whole string, `\b` and lookbehinds see the text
+before the part, and `^` only matches at the start of the string, or of a line with
+`re.MULTILINE`. The function of a functional part receives the rest of the string only.
+
 ## Pattern options
 
 All patterns accept the following keyword options.
