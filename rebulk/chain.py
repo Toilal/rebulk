@@ -154,6 +154,7 @@ class Chain(Pattern):
         # A single leading part is searched further by the attempt itself.
         leading_parts = self._leading_parts if contiguous or len(self._leading_parts) > 1 else []
         positions: list[int] = []
+        retries: list[int] = []
         offset = start
         while offset < len(input_string):
             if leading_parts:
@@ -162,6 +163,7 @@ class Chain(Pattern):
                     break
                 offset = positions[0]
             attempt_start = offset
+            free_from = attempt_start + 1
             chain_found = False
             current_chain_matches: list[Match] = []
             unseen_positions: list[tuple[Match, int]] = []
@@ -191,19 +193,23 @@ class Chain(Pattern):
                 except _InvalidChainException:
                     valid_chain = False
                     if retry_position is not None:
-                        # The text consumed may hide the position where another leading part is found.
-                        offset = min([retry_position, *positions[1:]])
+                        offset = retry_position
                     break
             if not chain_found and not leading_parts:
                 break
             if current_chain_matches and valid_chain:
                 for match, position in unseen_positions:
                     match._chain_position = match.end, position
+                free_from = max(free_from, *(match.raw_end for match in current_chain_matches))
                 yield self._build_chain_match(current_chain_matches, input_string)
             elif contiguous:
                 break
             # A validator may move the end of a match back: the next attempt still has to start further.
             offset = max(offset, attempt_start + 1)
+            if leading_parts:
+                # The text consumed but not kept may hide the position where another leading part is found.
+                retries = [position for position in {offset, *positions, *retries} if position >= free_from]
+                offset = min([offset, *retries])
 
     def _to_next_chain_part(
         self,
