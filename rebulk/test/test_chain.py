@@ -1246,6 +1246,27 @@ def test_deeply_nested_chain_goes_on_from_the_raw_end_its_validator_sets() -> No
     assert [m.span for m in rebulk.matches("123-x")] == [(0, 5)]
 
 
+@pytest.mark.parametrize(
+    ("pattern", "names", "input_string"),
+    [
+        (r"(?P<a>\d-?)(?P<b>\d)-?", ["a"], "1-2-x"),
+        (r"(?P<a>\d-?)(?P<b>\d)-?", ["a"], "12-x"),
+        (r"(?P<a>\d-?)(?P<b>\d-?)-?", ["b"], "12--x"),
+        (r"(?P<a>\d-?)(?P<b>\d-?)-?", ["a", "b"], "1-2--x"),
+        (r"(?P<b>(?P<a>\d-)\d)-?", ["a"], "1-2-x"),
+    ],
+)
+def test_nested_chain_goes_on_from_the_raw_end_of_the_last_child(
+    pattern: str, names: list[str], input_string: str
+) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(pattern, validator=dict.fromkeys(names, _consume_dash), children=True)
+    outer.string("-x")
+
+    assert [m.span for m in rebulk.matches(input_string)] == [(0, len(input_string))]
+
+
 def test_nested_chain_with_an_overridden_match_goes_on_from_the_raw_end_of_its_last_part() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d-?", validator=_consume_dash)._chain.parts

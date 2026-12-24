@@ -37,6 +37,18 @@ def _next_position(match: Match) -> int:
     return match.raw_end
 
 
+def _position_past_end(raw_match: Match, matches: list[Match]) -> int | None:
+    """
+    Position set after the end of a match, by itself or by the last of the matches it gives.
+    """
+    last_end = max((match.end for match in matches), default=None)
+    for match in (raw_match, *(match for match in matches if match.end == last_end)):
+        position = _next_position(match)
+        if position > match.end:
+            return position
+    return None
+
+
 class Chain(Pattern):
     """
     Definition of a pattern chain to search for.
@@ -122,9 +134,9 @@ class Chain(Pattern):
 
                 if not chain_part.is_hidden:
                     grouped_matches = grouped_matches_dict.get(match_index, [])
-                    is_raw_end_set = any(_next_position(match) > match.end for match in (raw_match, *grouped_matches))
+                    position = _position_past_end(raw_match, grouped_matches)
                     for match in grouped_matches:
-                        match._chain_position = (match.end, offset) if is_raw_end_set else None
+                        match._chain_position = None if position is None else (match.end, position)
                     if self._chain_breaker_eval(current_chain_matches + grouped_matches):
                         current_chain_matches.extend(grouped_matches)
         return chain_found, offset
