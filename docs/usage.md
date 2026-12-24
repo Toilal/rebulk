@@ -146,9 +146,10 @@ Chain patterns are ordered compositions of string, functional and regex patterns
 
 ```
 
-A chain part stops searching once its repeater is full or a match does not directly
+A chain part may stop searching once its repeater is full or a match does not directly
 follow the previous one: do not rely on its `validator` or `formatter` being called for
-every match in the string.
+every match in the string. A part with several patterns, a `pre_match_processor`, a
+`post_match_processor` or a `post_processor` always searches the whole rest of the string.
 
 ## Pattern options
 
