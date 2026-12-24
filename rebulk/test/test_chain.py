@@ -5,6 +5,8 @@ import re
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from rebulk.pattern import FunctionalPattern, RePattern, StringPattern
 
 from ..chain import Chain
@@ -523,3 +525,127 @@ def test_nested_chain() -> None:
 
     assert [m.value for m in matches.named("a")] == ["a"]
     assert [m.value for m in matches.named("b")] == ["b"]
+
+
+def _count_chain_calls(length: int, nested: bool) -> tuple[int, int, int]:
+    formatted = 0
+    validated = 0
+
+    def formatter(value: str) -> int:
+        nonlocal formatted
+        formatted += 1
+        return int(value)
+
+    def validator(match: Match) -> bool:
+        nonlocal validated
+        validated += 1
+        return bool(match.value is not None)
+
+    rebulk = Rebulk().defaults(children=True, formatter=formatter, validator=validator)
+    chain: Any = rebulk.chain()
+    if nested:
+        chain = chain.chain()
+    chain.regex(r"(?P<episode>\d{2})").regex(r"v(?P<version>\d+)").repeater("?")
+
+    matches = rebulk.matches("1" * length)
+    return len(matches), formatted, validated
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_calls_grow_with_its_matches(nested: bool) -> None:
+    kept, formatted, validated = _count_chain_calls(100, nested)
+    assert kept == 50
+
+    assert _count_chain_calls(400, nested) == (4 * kept, 4 * formatted, 4 * validated)
+
+
+@pytest.mark.parametrize(
+    ("repeater", "expected"),
+    [
+        ("?", [("a1", ["1"]), ("a", [])]),
+        ("*", [("a123", ["1", "2", "3"]), ("a", [])]),
+        ("+", [("a123", ["1", "2", "3"])]),
+        ("{2,2}", [("a12", ["1", "2"])]),
+        ("{0,2}", [("a12", ["1", "2"]), ("a", [])]),
+        ("{4,}", []),
+    ],
+)
+def test_chain_part_stops_at_its_repeater(repeater: str, expected: list[tuple[str, list[str]]]) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").regex(r"(?P<digit>\d)", children=True).repeater(repeater)
+
+    matches = rebulk.matches("a123 4 a 5")
+
+    assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in matches] == expected
+
+
+def test_chain_part_with_several_patterns() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").string("1", "2", name="digit").repeater("+")
+
+    assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a12")] == [
+        ("a12", ["1", "2"])
+    ]
+
+
+def test_chain_part_refuses_its_first_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").regex(r"\d", name="digit", validator=lambda match: match.value != "1").repeater("*")
+
+    assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a123 a231")] == [
+        ("a", []),
+        ("a23", ["2", "3"]),
+    ]
+
+
+def test_chain_part_post_processor_gets_every_match() -> None:
+    received: list[list[Any]] = []
+
+    def post_processor(matches: list[Match], pattern: Any) -> list[Match]:
+        received.append([match.value for match in matches])
+        return matches
+
+    rebulk = Rebulk()
+    rebulk.chain().string("a").regex(r"\d", name="digit", post_processor=post_processor)
+
+    assert [m.raw for m in rebulk.matches("a12 3")] == ["a1"]
+    assert received[0] == ["1", "2", "3"]
+
+
+@pytest.mark.parametrize(
+    ("processor", "expected"),
+    [
+        ("pre_match_processor", [("a12b", ["1"])]),
+        ("post_match_processor", [("a12", ["1", "2"])]),
+    ],
+)
+def test_chain_part_match_processor_returns_a_new_match(processor: str, expected: list[tuple[str, list[str]]]) -> None:
+    def replace(match: Match) -> Match:
+        return Match(match.start, match.end, name="digit", input_string=match.input_string)
+
+    rebulk = Rebulk()
+    options: dict[str, Any] = {processor: replace}
+    rebulk.chain().string("a").regex(r"\d", **options).string("b").repeater("?")
+
+    assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a12b")] == expected
+
+
+def test_chain_part_repeats_from_its_first_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", name="digit").repeater("+")
+
+    assert [m.raw for m in rebulk.matches("ab123 45")] == ["123", "45"]
+
+
+def test_chain_part_stops_at_a_gap() -> None:
+    validated: list[int] = []
+
+    def validator(match: Match) -> bool:
+        validated.append(match.start)
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().string("a").regex(r"\d", validator=validator).repeater("*")
+
+    assert [m.raw for m in rebulk.matches("a12 3 4 5")] == ["a12"]
+    assert validated == [0, 1, 3]
