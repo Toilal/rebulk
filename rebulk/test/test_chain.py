@@ -841,6 +841,21 @@ def test_chain_part_match_yielded_with_its_parent_and_alone() -> None:
     assert {digit.span for digit in match.children.named("digit")} == {(2, 3)}
 
 
+class _ChildrenPattern(RePattern):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for match in super()._match(pattern, input_string, context):
+            yield from match.children
+
+
+def test_chain_part_yielding_only_children_stops_at_a_gap() -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("ab").regex(r"\d")
+    part.pattern = _ChildrenPattern(r"(?P<digit>\d)")
+
+    assert not rebulk.matches("ab-1")
+    assert [m.span for m in rebulk.matches("ab1")] == [(0, 3)]
+
+
 def test_chain_string_part_with_a_start_option() -> None:
     rebulk = Rebulk()
     rebulk.chain().string("a").string("b", start=3)

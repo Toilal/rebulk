@@ -640,7 +640,7 @@ class FunctionalPattern(Pattern):
 
 def _move_match(match: Match, input_string: str, offset: int) -> None:
     """
-    Move a match found in the end of a string, and its children, to their positions in the whole string.
+    Move a match found in the end of a string, its children and its parent, to their positions in the whole string.
     """
     if match.input_string == input_string:
         return
@@ -658,6 +658,8 @@ def _move_match(match: Match, input_string: str, offset: int) -> None:
         match.children = Matches(children, input_string)
     else:
         match._children = None
+    if match.parent:
+        _move_match(match.parent, input_string, offset)
 
 
 def filter_match_kwargs(kwargs: dict[str, Any], children: bool = False) -> dict[str, Any]:
