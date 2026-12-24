@@ -1778,6 +1778,18 @@ def test_chain_is_retried_inside_the_text_its_validator_refused(
     assert [m.span for m in rebulk.matches(input_string)] == expected
 
 
+@pytest.mark.parametrize("hidden", [False, True])
+def test_chain_with_an_optional_first_part_goes_on_after_the_text_it_does_not_show(hidden: bool) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain().string("a").repeater("?")
+    if hidden:
+        chain.regex(r"\d").regex(r"a\d").hidden()
+    else:
+        chain.regex(r"(?P<number>\d)a\d", children=True)
+
+    assert [m.span for m in rebulk.matches("1a2a3")] == [(0, 1)]
+
+
 def test_chain_goes_on_inside_the_longest_pattern_of_its_optional_part() -> None:
     rebulk = Rebulk()
     rebulk.chain().regex(r"\d\d", r"[12]a?").repeater("?").string("1").repeater("*")

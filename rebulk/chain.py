@@ -166,6 +166,7 @@ class Chain(Pattern):
             free_from = attempt_start + 1
             chain_found = False
             current_chain_matches: list[Match] = []
+            kept_ends: list[int] = []
             unseen_positions: list[tuple[Match, int]] = []
             retry_position: int | None = None
             valid_chain = True
@@ -181,6 +182,7 @@ class Chain(Pattern):
                             (match.initiator.raw_start, next_position(match)) for match in raw_chain_part_matches
                         )
 
+                    kept_ends.extend(next_position(match.initiator) for match in chain_part_matches)
                     chain_found, offset = self._to_next_chain_part(
                         chain_part,
                         chain_part_matches,
@@ -200,7 +202,7 @@ class Chain(Pattern):
             if current_chain_matches and valid_chain:
                 for match, position in unseen_positions:
                     match._chain_position = match.end, position
-                free_from = max(free_from, *(match.raw_end for match in current_chain_matches))
+                free_from = max(free_from, *kept_ends)
                 yield self._build_chain_match(current_chain_matches, input_string)
             elif contiguous:
                 break
