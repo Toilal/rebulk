@@ -834,6 +834,162 @@ def test_chain_validator_is_not_called_on_empty_match(nested: bool) -> None:
     assert validated == ["123", "12", "1"]
 
 
+def _repeated_nested_chain(**kwargs: Any) -> tuple[Rebulk, Any]:
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain(**kwargs)
+    nested = outer.chain()
+    outer._chain.parts[-1].repeater("+")
+    return rebulk, nested
+
+
+def test_chain_shortened_by_its_repeated_nested_chain() -> None:
+    validated: list[str | None] = []
+
+    def validator(match: Match) -> bool:
+        validated.append(match.raw)
+        return match.raw == "1"
+
+    rebulk, nested = _repeated_nested_chain(validator=validator)
+    nested.regex(r"\d")
+
+    assert [match.span for match in rebulk.matches("123")] == [(0, 1)]
+    assert validated == ["123", "12", "1", "23", "2"]
+
+
+def test_chain_shortened_past_its_optional_last_part() -> None:
+    rebulk = Rebulk()
+    rebulk.chain(validator=lambda match: match.raw == "a").regex("a").repeater("+").regex("b").repeater("?")
+
+    assert [match.span for match in rebulk.matches("aab")] == [(0, 1), (1, 2)]
+
+
+@pytest.mark.parametrize(
+    ("patterns", "input_string", "kept"),
+    [(("a", "b", "c"), "abc", "ab"), (("b", "a"), "ab", "a"), (("a", "b"), "aab", "aa"), (("ab", "abc"), "abc", "ab")],
+)
+def test_chain_shortened_by_one_match_of_a_part_with_several_patterns(
+    patterns: tuple[str, ...], input_string: str, kept: str
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain(validator=lambda match: match.raw == kept).regex(*patterns).repeater("+")
+
+    assert [match.span for match in rebulk.matches(input_string)] == [(0, len(kept))]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_searches_the_text_left_out_of_a_shortened_match(nested: bool) -> None:
+    rebulk = Rebulk()
+    parent: Any = rebulk.chain() if nested else rebulk
+    parent.chain(validator=lambda match: len(match) == 2).regex(r"\d").repeater("+")
+
+    assert [match.raw for match in rebulk.matches("1234")] == ["12", "34"]
+
+
+def test_chain_repeats_a_nested_chain_in_the_text_left_out_of_its_shortened_match() -> None:
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain()
+    outer.chain(validator=lambda match: len(match) == 2).regex(r"\d").repeater("+")
+    outer._chain.parts[-1].repeater("+")
+    outer.string("x")
+
+    assert [match.span for match in rebulk.matches("1234x")] == [(0, 5)]
+
+
+def test_chain_goes_on_after_the_hidden_match_kept_in_a_shortened_match() -> None:
+    rebulk = Rebulk()
+    chain = rebulk.chain(validator=lambda match: len(match) == 1)
+    chain.regex(r"\d").regex(r"\d").hidden().regex(r"\d").repeater("?")
+
+    assert [match.span for match in rebulk.matches("12345")] == [(0, 1), (2, 3)]
+
+
+def test_chain_validator_is_called_once_on_each_shorter_match() -> None:
+    validated: list[tuple[str | None, int]] = []
+
+    def validator(match: Match) -> bool:
+        validated.append((match.raw, len(match.children)))
+        return False
+
+    rebulk = Rebulk()
+    chain = rebulk.chain(validator=validator)
+    chain.regex("a").repeater("+").regex("-").hidden().regex("b").regex("c").hidden()
+
+    assert not rebulk.matches("aa-bc")
+    assert validated == [("aa-b", 3), ("aa", 2), ("a", 1)]
+
+
+def test_chain_validator_is_not_called_on_a_shorter_match_before_the_start_its_processor_set() -> None:
+    validated: list[str | None] = []
+
+    def processor(match: Match) -> None:
+        match.start += 2
+
+    def validator(match: Match) -> bool:
+        validated.append(match.raw)
+        return False
+
+    rebulk = Rebulk()
+    rebulk.chain(pre_match_processor=processor, validator=validator).regex(r"\d").repeater("+")
+
+    assert not rebulk.matches("1234")
+    assert validated == ["34", "3"]
+
+
+def test_chain_shortened_match_does_not_keep_the_raw_end_its_processor_set() -> None:
+    def processor(match: Match) -> None:
+        match.raw_end = match.end
+
+    rebulk = Rebulk()
+    rebulk.chain(pre_match_processor=processor, validator=lambda match: match.raw == "12").regex(r"\d").repeater("+")
+
+    assert [(match.span, match.raw) for match in rebulk.matches("123")] == [((0, 2), "12")]
+
+
+def test_chain_goes_on_after_a_match_refused_with_every_shorter_one() -> None:
+    validated: list[str | None] = []
+
+    def validator(match: Match) -> bool:
+        validated.append(match.raw)
+        return match.raw == "2"
+
+    rebulk = Rebulk()
+    rebulk.chain(validator=validator).regex(r"\d").repeater("+")
+
+    assert [match.span for match in rebulk.matches("12 2")] == [(3, 4)]
+    assert validated == ["12", "1", "2"]
+
+
+@pytest.mark.parametrize(("nested", "end"), [(False, 2), (True, 3)])
+def test_chain_shortened_match_forgets_what_its_validator_set_on_the_refused_one(nested: bool, end: int) -> None:
+    def validator(match: Match) -> bool:
+        if len(match.children) == 2:
+            return True
+        match.raw_end = match.end + 1
+        match.start = match.end
+        return False
+
+    rebulk = Rebulk()
+    parent: Any = rebulk.chain() if nested else rebulk
+    parent.chain(validator=validator).regex(r"\d").repeater("+")
+    if nested:
+        parent.string("3")
+
+    assert [(match.span, match.raw_end) for match in rebulk.matches("123")] == [((0, end), end)]
+
+
+def test_chain_is_shortened_when_its_processor_returns_a_new_match() -> None:
+    def processor(match: Match) -> Match:
+        new_match = Match(match.start, match.end, input_string=match.input_string)
+        new_match.children = match.children
+        return new_match
+
+    rebulk = Rebulk()
+    chain = rebulk.chain(pre_match_processor=processor, validator=lambda match: match.end - match.start == 2)
+    chain.regex(r"\d").repeater("+")
+
+    assert [match.raw for match in rebulk.matches("1234")] == ["12", "34"]
+
+
 def _count_chain_calls(length: int, nested: bool) -> tuple[int, int, int]:
     formatted = 0
     validated = 0
