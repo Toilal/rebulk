@@ -48,13 +48,22 @@ class _LeadingParts:
     """
     Searches the parts a chain may start with: its first required part, and the optional ones before it.
 
-    The position where a part is first found is kept until the chain has passed it.
+    The position where a part, or each of its patterns, is first found is kept until the chain has passed it.
     """
 
     def __init__(self, input_string: str, context: dict[str, Any] | None) -> None:
         self._input_string = input_string
         self._context = context
         self._found: dict[ChainPart, tuple[int, list[int]]] = {}
+        self._first_positions: dict[tuple[ChainPart, int], tuple[int, int | None]] = {}
+
+    def for_nested_chain(self) -> _LeadingParts:
+        """
+        Searches for the attempts of a nested chain, which call the functions again: these only see the text after it.
+        """
+        nested = _LeadingParts(self._input_string, self._context)
+        nested._first_positions = self._first_positions
+        return nested
 
     def positions(self, chain: Chain, start: int) -> list[int]:
         """
@@ -67,16 +76,36 @@ class _LeadingParts:
         if _is_searched_as_chain(pattern):
             return self.positions(pattern, start)
 
+        if not _depends_on_start(pattern):
+            found_at = [self._first_position(part, index, start) for index in range(len(pattern.patterns))]
+            return sorted(position for position in found_at if position is not None)[:1]
+
         searched_from, positions = self._found.get(part, (start + 1, []))
-        if searched_from <= start and (
-            positions == [start] or (not _depends_on_start(pattern) and (not positions or positions[0] > start))
-        ):
+        if searched_from <= start and positions == [start]:
             return positions
 
         found = [self._search(pattern, base_pattern, start) for base_pattern in pattern.patterns]
         positions = sorted(match.raw_start for matches in found for match in itertools.islice(matches, 1))[:1]
         self._found[part] = start, positions
         return positions
+
+    def _first_position(self, part: ChainPart, index: int, start: int) -> int | None:
+        searched_from, position = self._first_positions.get((part, index), (start + 1, None))
+        if searched_from > start or (position is not None and position < start):
+            position = next((match.raw_start for match in self._matches_after(part, index, start)), None)
+            self._first_positions[part, index] = start, position
+        return position
+
+    def _matches_after(self, part: ChainPart, index: int, start: int) -> Iterator[Match]:
+        matches = part.pattern._match_from(part.pattern.patterns[index], self._input_string, start, self._context)
+        return (match for match in matches if match.raw_start >= start)
+
+    def first_match(self, part: ChainPart, index: int, start: int) -> list[Match]:
+        """
+        Computes the first unprocessed match of one of the patterns of a part from a position, if any.
+        """
+        position = self._first_position(part, index, start)
+        return [] if position is None else list(itertools.islice(self._matches_after(part, index, position), 1))
 
     def _search(self, pattern: Pattern, base_pattern: Any, start: int) -> Iterator[Match]:
         matches = pattern._match_from(base_pattern, self._input_string, start, self._context)
@@ -88,18 +117,22 @@ class _LeadingParts:
         Computes matches and raw matches of a leading part expected at a position.
         """
         pattern = part.pattern
-        found: Iterator[Match] = iter(())
+        found: Iterator[Match] | None = None
         searched_from = position
         is_found = self._part_positions(part, position)[:1] == [position]
         if is_found and _is_searched_as_chain(pattern):
             found = pattern._attempts_from(self._input_string, position, self._context, self, contiguous=True)
-            is_found = not part._needs_every_match or next(found, None) is not None
+            is_found = not pattern.post_processor or next(found, None) is not None
         elif is_found:
             searched_from = self._found[part][0] if _depends_on_start(pattern) else position
-            found = self._search(pattern, pattern.patterns[0], searched_from)
+            # The processors of a function are given its matches in the order it returns them.
+            in_any_order = _depends_on_start(pattern) and (pattern.pre_match_processor or pattern.post_match_processor)
+            found = None if in_any_order else self._search(pattern, pattern.patterns[0], searched_from)
         if not is_found:
             return [], []
-        matches, raw_matches = part._matches_from(self._input_string, position, self._context, found, searched_from)
+        matches, raw_matches = part._matches_from(
+            self._input_string, position, self._context, self, found, searched_from
+        )
         part._validate_repeater(raw_matches)
         return matches, raw_matches
 
@@ -360,7 +393,7 @@ class Chain(Pattern):
                     chain_part_matches, raw_chain_part_matches = (
                         leading.matches_at(chain_part, offset)
                         if chain_part in leading_parts
-                        else chain_part._matches_from(input_string, offset, context)
+                        else chain_part._matches_from(input_string, offset, context, leading)
                     )
                     if retry_position is None and raw_chain_part_matches:
                         _, retry_position = min(
@@ -557,7 +590,7 @@ class ChainPart(BasePattern):
         context: dict[str, Any] | None = None,
         with_raw_matches: bool = False,
     ) -> list[Match] | tuple[list[Match], list[Match]]:
-        matches, raw_matches = self._matches_from(input_string, 0, context)
+        matches, raw_matches = self._matches_from(input_string, 0, context, _LeadingParts(input_string, context))
         self._validate_repeater(raw_matches)
 
         if with_raw_matches:
@@ -570,6 +603,7 @@ class ChainPart(BasePattern):
         input_string: str,
         start: int,
         context: dict[str, Any] | None,
+        leading: _LeadingParts,
         found: Iterator[Match] | None = None,
         searched_from: int | None = None,
     ) -> tuple[list[Match], list[Match]]:
@@ -578,16 +612,20 @@ class ChainPart(BasePattern):
 
         They may be already found, by a search from a position before this one.
         """
-        if self._needs_every_match:
-            search = self.pattern._matches_from if len(self.pattern.patterns) == 1 else self._matches_of_patterns
-            matches, raw_matches = search(input_string, start if searched_from is None else searched_from, context)
+        pattern = self.pattern
+        if searched_from is None:
+            searched_from = start
+        if len(pattern.patterns) > 1:
+            repetitions = self._repetitions(input_string, searched_from, context, leading)
         else:
-            if found is None and _is_searched_as_chain(self.pattern) and not self._is_chain_start:
-                leading = _LeadingParts(input_string, context)
-                found = self.pattern._attempts_from(input_string, start, context, leading, contiguous=True)
-            elif found is None:
-                found = self.pattern._match_from(self.pattern.patterns[0], input_string, start, context)
-            matches, raw_matches = self._leading_matches(found, input_string, start)
+            if found is None or pattern.post_processor:
+                if _is_searched_as_chain(pattern):
+                    contiguous = not (self._is_chain_start or pattern.post_processor)
+                    found = pattern._attempts_from(input_string, start, context, leading.for_nested_chain(), contiguous)
+                else:
+                    found = pattern._match_from(pattern.patterns[0], input_string, searched_from, context)
+            repetitions = ([match] for match in found)
+        matches, raw_matches = self._leading_matches(repetitions, input_string, start)
 
         # Emptied matches are missing from the matches, but their text is no gap between the other ones.
         emptied = {
@@ -607,36 +645,9 @@ class ChainPart(BasePattern):
 
         return matches, raw_matches
 
-    @property
-    def _needs_every_match(self) -> bool:
-        """
-        Check if matches of this part depend on the ones the chain drops.
-
-        The processors are given all of them.
-        """
-        pattern = self.pattern
-        return bool(
-            len(pattern.patterns) != 1
-            or pattern.post_processor
-            or pattern.pre_match_processor
-            or pattern.post_match_processor
-        )
-
-    def _matches_of_patterns(
-        self, input_string: str, start: int, context: dict[str, Any] | None
-    ) -> tuple[list[Match], list[Match]]:
-        """
-        Computes all matches and raw matches of several patterns, with the index of their repetition of the part.
-        """
-        matches: list[Match] = []
-        raw_matches: list[Match] = []
-        for match_index, repetition in enumerate(self._repetitions(input_string, start, context)):
-            raw_matches.extend(repetition)
-            for match in repetition:
-                matches.extend(self.pattern._process_matches(match, match_index))
-        return self.pattern._post_process_matches(matches, raw_matches), raw_matches
-
-    def _repetitions(self, input_string: str, start: int, context: dict[str, Any] | None) -> Iterator[list[Match]]:
+    def _repetitions(
+        self, input_string: str, start: int, context: dict[str, Any] | None, leading: _LeadingParts
+    ) -> Iterator[list[Match]]:
         """
         Computes unprocessed matches of several patterns, one repetition at a time: all the ones found at the first
         position where any pattern matches, from the end of the previous repetition.
@@ -658,8 +669,7 @@ class ChainPart(BasePattern):
             if returned:
                 return next((list(found) for found_at, found in returned[index] if found_at >= position), [])
             # Going on with the previous search would miss a match that starts inside the last one it gave.
-            matches = pattern._match_from(pattern.patterns[index], input_string, position, context)
-            return list(itertools.islice((match for match in matches if match.raw_start >= position), 1))
+            return leading.first_match(self, index, position)
 
         found = [search(index, start) for index in range(len(pattern.patterns))]
         while any(found):
@@ -680,26 +690,30 @@ class ChainPart(BasePattern):
             ]
 
     def _leading_matches(
-        self, found: Iterator[Match], input_string: str, start: int
+        self, repetitions: Iterator[list[Match]], input_string: str, start: int
     ) -> tuple[list[Match], list[Match]]:
         """
-        Computes matches and raw matches one at a time, until the repeater is full or a match doesn't follow the
-        previous one.
+        Computes matches and raw matches one repetition at a time, until the repeater is full or a repetition doesn't
+        follow the previous one. A post processor is given all of them.
         """
         matches: list[Match] = []
         raw_matches: list[Match] = []
         pattern = self.pattern
         previous_end = None if self._is_chain_start else start
-        for match_index, match in enumerate(found):
-            raw_matches.append(match)
-            # A validator may move the match, so its position is read once processed.
-            matches.extend(pattern._process_matches(match, match_index))
+        for match_index, repetition in enumerate(repetitions):
+            raw_matches.extend(repetition)
+            for match in repetition:
+                matches.extend(pattern._process_matches(match, match_index))
+            if pattern.post_processor:
+                continue
             if self.repeater_end is not None and match_index + 1 >= self.repeater_end:
                 break
-            if previous_end is not None and input_string[previous_end : match.initiator.raw_start]:
+            # A validator may move the matches, so their positions are read once processed.
+            raw_start = min(match.initiator.raw_start for match in repetition)
+            if previous_end is not None and input_string[previous_end:raw_start]:
                 break
-            previous_end = next_position(match.initiator)
-        return matches, raw_matches
+            previous_end = next_position(repetition[-1].initiator)
+        return pattern._post_process_matches(matches, raw_matches), raw_matches
 
     def _truncate_repeater(
         self, matches: list[Match], start: int, emptied: dict[int, int], spans: dict[int, tuple[int, int]]

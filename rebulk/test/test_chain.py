@@ -2732,6 +2732,80 @@ def test_chain_calls_grow_with_its_string_when_its_first_part_is_repeated(
     assert third - second == second - first > 0
 
 
+def _count_first_part_calls(
+    length: int, text: str, patterns: list[str], processors: list[str], nested: bool, repeater: str
+) -> tuple[int, int, int]:
+    validated = processed = 0
+
+    def validator(match: Match) -> bool:
+        nonlocal validated
+        validated += 1
+        return True
+
+    def processor(match: Match) -> Match:
+        nonlocal processed
+        processed += 1
+        return copy.copy(match)
+
+    options = dict.fromkeys(processors, processor)
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain()
+    if nested:
+        chain.chain(validator=validator, **options).regex(*patterns, validator=validator)
+    else:
+        chain.regex(*patterns, validator=validator, **options)
+    chain._chain.parts[0].repeater(repeater)
+    chain.string("x")
+
+    return len(rebulk.matches(text * length)), validated, processed
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("patterns", "processors"),
+    [
+        ([r"\d", "a"], []),
+        ([r"\d"], ["pre_match_processor"]),
+        ([r"\d"], ["post_match_processor"]),
+        ([r"\d", "a"], ["pre_match_processor", "post_match_processor"]),
+    ],
+)
+@pytest.mark.parametrize(
+    ("text", "repeater", "kept"),
+    [("1 ", "1", 0), ("1 ", "3", 0), ("1 ", "+", 0), ("12 1x ", "+", 1), ("1 ", "?", 0), ("1 x ", "*", 1)],
+)
+def test_chain_calls_grow_with_its_string_when_its_first_part_has_several_patterns_or_a_processor(
+    patterns: list[str], processors: list[str], nested: bool, text: str, repeater: str, kept: int
+) -> None:
+    counts = [_count_first_part_calls(length, text, patterns, processors, nested, repeater) for length in (20, 40, 60)]
+    assert [matches for matches, _, _ in counts] == [20 * kept, 40 * kept, 60 * kept]
+
+    for first, second, third in list(zip(*counts, strict=True))[1 : 3 if processors else 2]:
+        assert third - second == second - first > 0
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_chain_searches_an_absent_pattern_of_its_first_part_once(nested: bool) -> None:
+    searched: list[int] = []
+
+    class CountingPattern(RePattern):
+        def _match_from(
+            self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+        ) -> Iterator[Match]:
+            if pattern.pattern == "a":
+                searched.append(start)
+            return super()._match_from(pattern, input_string, start, context)
+
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain()
+    chain = outer.chain() if nested else outer
+    chain.regex(r"\d", "a")._chain.parts[0].pattern = CountingPattern(r"\d", "a")
+    outer.string("x")
+
+    assert not rebulk.matches("1 " * 50)
+    assert searched == [0]
+
+
 def test_chain_lowers_the_case_of_its_string_once() -> None:
     lowered = 0
 
@@ -2748,6 +2822,46 @@ def test_chain_lowers_the_case_of_its_string_once() -> None:
 
     assert not rebulk.matches(CountingString("1 " * 50))
     assert lowered == 1
+
+
+def test_chain_post_processor_is_given_every_match() -> None:
+    given: list[int] = []
+
+    def post_processor(matches: list[Match], pattern: Any) -> list[Match]:
+        given.append(len(matches))
+        return matches
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", "a", post_processor=post_processor).string("x")
+
+    assert not rebulk.matches("1 a 1 ")
+    assert given == [3, 2, 1, 0]
+
+
+def test_nested_chain_post_processor_is_given_every_match() -> None:
+    given: list[list[tuple[int, int]]] = []
+
+    def post_processor(matches: list[Match], pattern: Any) -> list[Match]:
+        given.append([match.span for match in matches])
+        return matches
+
+    rebulk = Rebulk()
+    chain = rebulk.chain()
+    chain.string("a")
+    chain.chain(post_processor=post_processor).regex(r"\d").string("y")
+
+    assert [m.span for m in rebulk.matches("a1y1 1y")] == [(0, 3)]
+    assert given == [[(1, 3), (5, 7)]]
+
+
+def test_nested_chain_function_is_given_the_text_after_the_previous_part() -> None:
+    def function(string: str) -> list[tuple[int, int]]:
+        return [(string.index("a"), len(string))] if string.startswith("a") else [(string.index("a"), len(string) - 1)]
+
+    rebulk = Rebulk()
+    rebulk.chain().string("-").chain().functional(function).repeater("?")
+
+    assert [m.span for m in rebulk.matches("--aa")] == [(1, 4)]
 
 
 @pytest.mark.parametrize("repeater", ["?", "*"])
@@ -3003,6 +3117,20 @@ def test_chain_optional_first_part_is_a_function_returning_matches_in_any_order(
     rebulk.chain().functional(function).repeater(repeater).string("b")
 
     assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_optional_first_part_processes_the_matches_of_a_function_in_its_order() -> None:
+    processed: list[tuple[int, int]] = []
+
+    def processor(match: Match) -> Match:
+        processed.append(match.span)
+        return match
+
+    rebulk = Rebulk()
+    rebulk.chain().functional(_find_from_right_to_left, pre_match_processor=processor).repeater("*").string("b")
+
+    assert rebulk.matches("aab")
+    assert processed[:2] == [(1, 2), (0, 1)]
 
 
 def test_chain_optional_part_is_found_before_the_end_of_a_refused_attempt() -> None:
