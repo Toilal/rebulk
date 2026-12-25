@@ -184,6 +184,8 @@ not, would have fewer repetitions than its `repeater` asks for.
 A `pre_match_processor` of the chain is given each shorter match too, before the validator.
 The chain then goes on after the match it returns, so the text left out is searched again. When every
 shorter match is refused, it goes on after the whole one.
+A validator that refuses a child of the match, the match of a nested chain included, refuses the whole match:
+no shorter one is tried.
 
 ```python
 >>> r = Rebulk().chain(validator=lambda match: len(match) == 2).regex(r'\d').repeater('+').close()
