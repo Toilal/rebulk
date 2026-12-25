@@ -815,6 +815,24 @@ class TestMaches:
         assert declared == ["Ultimate", "Collector"]
         assert result.values_list["edition"] == ["Extended", ["Ultimate", "Collector"]]
 
+    @pytest.mark.parametrize("enforce_list", [False, True])
+    @pytest.mark.parametrize("value", [["Ultimate", "Collector"], []])
+    def test_to_dict_gives_a_repeated_list_once(self, value: list[str], enforce_list: bool) -> None:
+        rebulk = Rebulk().string("UCE", name="edition", value=value).string("Ext", name="edition", value="Extended")
+
+        assert rebulk.matches("UCE UCE").to_dict(enforce_list=enforce_list) == {"edition": value}
+        assert rebulk.matches("UCE Ext UCE").to_dict(enforce_list=enforce_list) == {"edition": [*value, "Extended"]}
+        assert rebulk.matches("Ext UCE UCE").to_dict(enforce_list=enforce_list) == {"edition": ["Extended", value]}
+
+    @pytest.mark.parametrize("enforce_list", [False, True])
+    def test_to_dict_keeps_a_different_list(self, enforce_list: bool) -> None:
+        rebulk = Rebulk().string("UCE", name="edition", value=["Ultimate", "Collector"])
+        rebulk.string("Dir", name="edition", value=["Director"])
+
+        result = rebulk.matches("UCE Dir UCE Dir").to_dict(enforce_list=enforce_list)
+
+        assert result == {"edition": ["Ultimate", "Collector", ["Director"]]}
+
     def test_chains(self) -> None:
         input_string = "wordX 10 20 30 40 wordA, wordB, wordC 70 80 wordX"
 
