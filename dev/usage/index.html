@@ -1167,7 +1167,9 @@ return a single element. The main methods are:</p>
   right after a match for instance, it opens a hole that begins with it: <code>-</code> cuts <code>a--b</code> into <code>a</code>
   and <code>-b</code>.</dd>
 <dt><code>conflicting(match, ...)</code></dt>
-<dd>Matches conflicting with the given match.</dd>
+<dd>Matches conflicting with the given match. Matches with the same position, value, name and parent
+  are equal, whatever their tags: those equal to the given match are left out, and only the first
+  of the others that the predicate accepts is returned.</dd>
 <dt><code>at_match(match, ...)</code> / <code>at_span(span, ...)</code> / <code>at_index(pos, ...)</code></dt>
 <dd>Matches at the same position / span / index.</dd>
 <dt><code>chain_before(position, seps, ...)</code> / <code>chain_after(position, seps, ...)</code></dt>

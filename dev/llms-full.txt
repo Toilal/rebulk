@@ -473,7 +473,9 @@ return a single element. The main methods are:
   and `-b`.
 
 `conflicting(match, ...)`
-: Matches conflicting with the given match.
+: Matches conflicting with the given match. Matches with the same position, value, name and parent
+  are equal, whatever their tags: those equal to the given match are left out, and only the first
+  of the others that the predicate accepts is returned.
 
 `at_match(match, ...)` / `at_span(span, ...)` / `at_index(pos, ...)`
 : Matches at the same position / span / index.
