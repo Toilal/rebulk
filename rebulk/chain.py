@@ -124,14 +124,17 @@ class _LeadingParts:
         is_found = self._part_positions(part, position)[:1] == [position]
         if is_found and _is_searched_as_chain(pattern):
             found = pattern._attempts_from(self._input_string, position, self._context, self, contiguous=True)
-            is_found = not part._has_processor or next(found, None) is not None
+            if part._has_processor:
+                is_found = next(found, None) is not None
+                found = None
         elif is_found:
             searched_from = self._found[part][0] if _depends_on_start(pattern) else position
-            found = self._search(pattern, pattern.patterns[0], searched_from)
+            if len(pattern.patterns) == 1 and not part._has_processor:
+                found = self._search(pattern, pattern.patterns[0], searched_from)
         if not is_found:
             return [], []
         matches, raw_matches = part._matches_from(
-            self._input_string, position, self._context, self, None if part._has_processor else found, searched_from
+            self._input_string, position, self._context, self, found, searched_from
         )
         part._validate_repeater(raw_matches)
         return matches, raw_matches

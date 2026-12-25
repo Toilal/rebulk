@@ -3228,6 +3228,23 @@ def test_chain_optional_first_part_processes_the_matches_of_a_function_in_its_or
     assert processed[:2] == [(1, 2), (0, 1)]
 
 
+@pytest.mark.parametrize("options", [{}, {"post_processor": lambda matches, pattern: matches}])
+def test_chain_optional_first_part_calls_each_of_its_functions_the_same_number_of_times(
+    options: dict[str, Any],
+) -> None:
+    called = {"1": 0, "2": 0}
+
+    def find(digit: str, string: str) -> list[tuple[int, int]]:
+        called[digit] += 1
+        return [match.span() for match in re.finditer(digit, string)]
+
+    rebulk = Rebulk()
+    rebulk.chain().functional(partial(find, "1"), partial(find, "2"), **options).repeater("?").string("x")
+
+    assert [m.span for m in rebulk.matches("1x")] == [(0, 2)]
+    assert called == {"1": 2, "2": 2}
+
+
 def test_chain_optional_part_is_found_before_the_end_of_a_refused_attempt() -> None:
     def function(string: str) -> list[tuple[int, int]]:
         return [(0, 1), (1, 2)] if string.startswith("a") else []
