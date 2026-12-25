@@ -968,6 +968,16 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         self._delegate.insert(index, value)
         self._add_match(value)
 
+    def remove(self, value: Match) -> None:
+        """
+        Remove the given match itself when it is in the sequence, else the first match equal to it.
+        """
+        for index, match in enumerate(self._delegate):
+            if match is value:
+                del self[index]
+                return
+        super().remove(value)
+
 
 class Matches(_BaseMatches):
     """
