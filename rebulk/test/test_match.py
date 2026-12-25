@@ -765,6 +765,18 @@ class TestMaches:
         assert len(holes) == 4
         assert [hole.value for hole in holes] == ["Test hole ", " with ", " separators ", " included"]
 
+    @pytest.mark.parametrize(
+        ("input_string", "expected"),
+        [("a--b", ["a", "-b"]), ("a---b", ["a", "-", "b"]), ("-a", ["-a"]), ("a-", ["a"])],
+    )
+    def test_holes_beginning_with_a_separator(self, input_string: str, expected: list[str]) -> None:
+        assert [hole.value for hole in Matches(input_string=input_string).holes(seps="-")] == expected
+
+    def test_holes_separator_after_a_match(self) -> None:
+        matches = Matches([Match(5, 9)], "a--b x264-c")
+
+        assert [hole.value for hole in matches.holes(seps="-")] == ["a", "-b ", "-c"]
+
     @pytest.mark.parametrize("position", [2, 3])
     def test_holes_empty_match_on_the_last_character(self, position: int) -> None:
         matches = Matches([Match(0, 2), Match(position, position)], "abc")

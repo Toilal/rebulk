@@ -598,7 +598,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :type formatter:
         :param ignore:
         :type ignore:
-        :param seps:
+        :param seps: characters that close the open hole; met while none is open, one opens a hole that begins with it
         :type seps:
         :param predicate:
         :type predicate:
