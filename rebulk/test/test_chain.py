@@ -1380,42 +1380,125 @@ def test_chain_part_post_processor_gets_every_match() -> None:
     assert received[0] == ["1", "2", "3"]
 
 
-@pytest.mark.parametrize(
-    ("processor", "expected"),
-    [
-        ("pre_match_processor", [("a1", ["1"])]),
-        ("post_match_processor", [("a12", ["1", "2"])]),
-    ],
-)
-def test_chain_part_match_processor_returns_a_new_match(processor: str, expected: list[tuple[str, list[str]]]) -> None:
+_PROCESSORS = ["pre_match_processor", "post_match_processor", "post_processor"]
+
+
+def _replacing_processor(processor: str, start: int = 0, end: int = 0) -> dict[str, Any]:
     def replace(match: Match) -> Match:
-        return Match(match.start, match.end, name="digit", input_string=match.input_string)
+        return _moved_match(match, start, end)
+
+    def replace_all(matches: list[Match], pattern: Any) -> list[Match]:
+        return [replace(match) for match in matches]
+
+    return {processor: replace_all if processor == "post_processor" else replace}
+
+
+@pytest.mark.parametrize("processor", _PROCESSORS)
+def test_chain_part_processor_returns_a_new_match(processor: str) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").regex(r"\d", **_replacing_processor(processor)).string("b").repeater("?")
+
+    assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a12b")] == [("a1", ["1"])]
+
+
+@pytest.mark.parametrize("processor", _PROCESSORS)
+def test_chain_validator_gets_each_shorter_match_when_a_processor_returns_new_matches(processor: str) -> None:
+    validated: list[str | None] = []
+
+    def validator(match: Match) -> bool:
+        validated.append(match.raw)
+        return len(match) == 2
+
+    rebulk = Rebulk()
+    rebulk.chain(validator=validator).regex(r"\d", **_replacing_processor(processor)).repeater("+")
+
+    assert [(m.raw, [c.raw for c in m.children]) for m in rebulk.matches("1234")] == [
+        ("12", ["1", "2"]),
+        ("34", ["3", "4"]),
+    ]
+    assert validated == ["1234", "123", "12", "34"]
+
+
+@pytest.mark.parametrize("processor", ["pre_match_processor", "post_match_processor"])
+def test_chain_part_processor_returns_a_new_match_with_new_children(processor: str) -> None:
+    def replace(match: Match) -> Match:
+        new_match = _moved_match(match, 0, 0)
+        new_match.children.append(Match(match.start, match.start + 1, input_string=match.input_string))
+        return new_match
 
     rebulk = Rebulk()
     options: dict[str, Any] = {processor: replace}
-    rebulk.chain().string("a").regex(r"\d", **options).string("b").repeater("?")
+    rebulk.chain().regex(r"\d-", children=True, **options).repeater(2)
 
-    assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a12b")] == expected
+    assert [[c.raw for c in m.children] for m in rebulk.matches("1-2-3-")] == [["1", "2"]]
 
 
+@pytest.mark.parametrize("processor", _PROCESSORS)
+def test_chain_part_gives_back_the_text_cut_off_a_new_match(processor: str) -> None:
+    def cut_dash(match: Match) -> bool:
+        match.end -= str(match.raw).endswith("-")
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d-?", validator=cut_dash, **_replacing_processor(processor)).string("-").string("x")
+
+    assert [m.raw for m in rebulk.matches("1-x")] == ["1-x"]
+
+
+@pytest.mark.parametrize("processor", _PROCESSORS)
+def test_chain_part_goes_on_after_a_new_match_its_validator_emptied(processor: str) -> None:
+    def empty_dash(match: Match) -> bool:
+        if match.raw == "-":
+            match.end = match.start
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d|-", validator=empty_dash, **_replacing_processor(processor)).repeater("+")
+
+    assert [m.raw for m in rebulk.matches("1-2")] == ["1-2"]
+
+
+def test_chain_part_goes_on_after_a_shorter_match_its_validator_emptied() -> None:
+    def empty_two(match: Match) -> bool:
+        if match.raw == "2":
+            match.end = match.start
+        return True
+
+    rebulk = Rebulk()
+    options = _replacing_processor("pre_match_processor", 0, -1)
+    rebulk.chain().regex(r"\d-", validator=empty_two, **options).repeater("+")
+
+    assert [[c.raw for c in m.children] for m in rebulk.matches("1-2-3-")] == [["1", "3"]]
+
+
+def test_chain_part_post_processor_copies_the_new_matches_of_a_match_processor() -> None:
+    def copy_all(matches: list[Match], pattern: Any) -> list[Match]:
+        return [copy.copy(match) for match in matches]
+
+    rebulk = Rebulk()
+    options = _replacing_processor("pre_match_processor", -1, 0)
+    rebulk.chain().string("a").regex(r"\d", post_processor=copy_all, **options)
+
+    assert [[c.raw for c in m.children] for m in rebulk.matches("a12")] == [["a", "a1"]]
+
+
+@pytest.mark.parametrize("processor", _PROCESSORS)
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize(
     ("repeater", "expected"),
     [("+", ["123", "45", "6"]), (2, ["12", "45"]), ("{3,}", ["123"])],
 )
-def test_repeated_chain_part_pre_match_processor_returns_a_new_match(
-    repeater: int | str, expected: list[str], nested: bool
+def test_repeated_chain_part_processor_returns_a_new_match(
+    repeater: int | str, expected: list[str], nested: bool, processor: str
 ) -> None:
-    def replace(match: Match) -> Match:
-        return Match(match.start, match.end, name="digit", input_string=match.input_string)
-
+    options = _replacing_processor(processor)
     rebulk = Rebulk()
     chain = rebulk.chain()
     if nested:
-        chain.chain(pre_match_processor=replace).regex(r"\d")
+        chain.chain(**options).regex(r"\d")
         chain._chain.parts[0].repeater(repeater)
     else:
-        chain.regex(r"\d", pre_match_processor=replace).repeater(repeater)
+        chain.regex(r"\d", **options).repeater(repeater)
 
     matches = rebulk.matches("123 45 6")
     assert [m.raw for m in matches] == expected
@@ -1426,6 +1509,7 @@ def _moved_match(match: Match, start: int, end: int) -> Match:
     return Match(match.start + start, match.end + end, name="digit", input_string=match.input_string)
 
 
+@pytest.mark.parametrize("processor", _PROCESSORS)
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize(
     ("moves", "repeater", "following", "input_string", "expected"),
@@ -1450,17 +1534,16 @@ def test_repeated_chain_part_goes_on_after_the_match_its_processor_replaced(
     input_string: str,
     expected: list[tuple[str, list[str]]],
     nested: bool,
+    processor: str,
 ) -> None:
-    def replace(match: Match) -> Match:
-        return _moved_match(match, *moves)
-
+    options = _replacing_processor(processor, *moves)
     rebulk = Rebulk()
     chain = rebulk.chain()
     if nested:
-        chain.chain(pre_match_processor=replace).regex(r"\d-")
+        chain.chain(**options).regex(r"\d-")
         chain._chain.parts[0].repeater(repeater)
     else:
-        chain.regex(r"\d-", pre_match_processor=replace).repeater(repeater)
+        chain.regex(r"\d-", **options).repeater(repeater)
     if following:
         chain.string(following)
 
@@ -2100,7 +2183,7 @@ def _copy_first(matches: list[Match], pattern: Any) -> list[Match]:
     ("pattern", "options", "expected"),
     [
         (r"(\d-?)", {"validator": _consume_dash, "children": True}, [[(0, 1), (2, 3), (4, 5)]]),
-        (r"(\d)-?", {"children": True}, [[(0, 1)]]),
+        (r"(\d)-?", {"children": True}, [[(0, 1), (2, 3), (4, 5)]]),
     ],
 )
 def test_chain_part_repeats_when_its_processor_returns_new_children(

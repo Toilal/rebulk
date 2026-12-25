@@ -204,6 +204,20 @@ of the match, but still counts for the `repeater`: the chain matches even withou
 
 ```
 
+A new `Match` returned by a processor of a part stands for the repetition it was made from: a
+`post_processor` gives each new match to the last repetition found at its start or before it. The part goes
+on after the text of this repetition, even when the new match is shorter.
+
+```python
+>>> from rebulk.match import Match
+>>> def without_dash(match):
+...     return Match(match.start, match.end - 1, input_string=match.input_string)
+>>> r = Rebulk().chain().regex(r'\d-', post_match_processor=without_dash).repeater(2).close()
+>>> r.matches("1-2-3-")
+[<1-2:(0, 3)>]
+
+```
+
 Each part is searched from the end of the previous one, in the whole string: its validators,
 formatters and processors get positions in the whole string, `\b` and lookbehinds see the text
 before the part, and `^` only matches at the start of the string, or of a line with
