@@ -682,6 +682,16 @@ class TestValue:
         assert group2.span == (21, 25)
         assert group2.value == "CHILD"
 
+    @pytest.mark.parametrize("value", [0, False, ""])
+    def test_false_value(self, value: Any) -> None:
+        (match,) = StringPattern("1849", value=value).matches(self.input_string)
+        assert match.value is value
+
+        (named,) = RePattern(r"(?P<year>\d+)", children=True, formatter=int, value={"year": value}).matches(
+            self.input_string
+        )
+        assert named.value is value
+
 
 class TestFormatter:
     """
@@ -886,6 +896,13 @@ class TestValidator:
             matches = cast("list[Match]", list(pattern.matches(self.input_string)))
             for match in matches:
                 assert match.value is not None
+
+    @pytest.mark.parametrize("false_value", [None, False, 0, "", {}, {"year": False}])
+    def test_false_formatter_and_validator(self, false_value: Any) -> None:
+        pattern = StringPattern("1849", name="year", formatter=false_value, validator=false_value)
+
+        (match,) = pattern.matches(self.input_string)
+        assert match.value == "1849"
 
     def test_single_functional(self) -> None:
         def digit(input_string: str) -> Any:

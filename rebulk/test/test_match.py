@@ -117,6 +117,23 @@ class TestMatchClass:
 
         assert match1.value == "test"
 
+    @pytest.mark.parametrize("value", [0, False, ""])
+    def test_false_value(self, value: Any) -> None:
+        match = Match(0, 1, input_string="x", formatter=str.upper)
+        match.value = value
+
+        assert match.value is value
+        assert match.has_literal_value
+        assert Match(0, 1, value=value, input_string="x").value is value
+
+    @pytest.mark.parametrize(("formatter", "expected"), [(None, "x"), (str.upper, "X")])
+    def test_none_value(self, formatter: Any, expected: str) -> None:
+        match = Match(0, 1, value=0, input_string="x", formatter=formatter)
+        match.value = None
+
+        assert match.value == expected
+        assert not match.has_literal_value
+
     def test_tags_are_not_shared(self) -> None:
         tags = ["base"]
         match1 = Match(1, 3, tags=tags)

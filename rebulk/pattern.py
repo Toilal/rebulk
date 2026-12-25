@@ -129,9 +129,9 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         """
         self.name = name
         self.tags: list[str] = ensure_list(tags)
-        self.formatters, self._default_formatter = ensure_dict(formatter, default_formatter)
+        self.formatters, self._default_formatter = ensure_dict(formatter or None, default_formatter)
         self.values, self._default_value = ensure_dict(value, None)
-        self.validators, self._default_validator = ensure_dict(validator, allways_true)
+        self.validators, self._default_validator = ensure_dict(validator or None, allways_true)
         self.every = every
         self.children = children
         self.private = private
@@ -289,7 +289,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         """
         keys = self._match_config_property_keys(match, child=child)
         pattern_value = get_first_defined(self.values, keys, self._default_value)
-        if pattern_value:
+        if pattern_value is not None:
             match.value = pattern_value
 
     def _process_match_formatter(self, match: Match, child: bool = False) -> None:

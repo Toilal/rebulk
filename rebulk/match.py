@@ -1090,7 +1090,7 @@ class Match:
         :return:
         :rtype:
         """
-        if self._value:
+        if self._value is not None:
             return self._value
         if self.formatter:
             return self.formatter(self.raw)
@@ -1111,12 +1111,9 @@ class Match:
     def has_literal_value(self) -> bool:
         """
         True when :attr:`value` returns a hardcoded literal (set via ``value=``)
-        rather than a formatter / raw-text result.
-
-        Mirrors the truthiness test the :attr:`value` getter uses, so it reflects
-        exactly when ``value`` short-circuits to the stored literal.
+        rather than a formatter / raw-text result. Only ``None`` means no literal.
         """
-        return bool(self._value)
+        return self._value is not None
 
     @property
     def names(self) -> set[str | None]:
