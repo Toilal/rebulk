@@ -1089,6 +1089,42 @@ def test_chain_shorter_match_gets_back_the_children_removed_from_its_nested_chai
     assert (match.span, [child.raw for child in match.children[-1].children]) == ((0, 2), ["a"])
 
 
+def test_chain_shorter_match_does_not_get_back_the_children_its_nested_chain_emptied() -> None:
+    def validator(match: Match) -> bool:
+        return not any(child.children for child in match.children) and len(match) == 2
+
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain(validator=validator)
+    nested = outer.chain(post_match_processor=lambda match: match.children.clear())
+    nested.regex(r"\d").repeater("{1,2}")
+    outer.string("x").repeater("+")
+
+    assert [match.span for match in rebulk.matches("12xx")] == [(0, 2)]
+
+
+def test_chain_shortened_copy_is_the_parent_of_its_children() -> None:
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain(validator={"__children__": lambda match: len(match) == 1}, validate_all=True)
+    outer.chain(pre_match_processor=copy.copy).regex(r"\d").repeater("+")
+
+    children = rebulk.matches("123")[0].children
+    shortened = children[-1]
+    assert [child.span for child in children] == [(0, 1), (1, 2), (2, 3), (0, 1)]
+    assert shortened.children[0].parent is shortened
+    assert children[1].parent is shortened
+
+
+def test_chain_match_shares_its_children_with_its_copies() -> None:
+    def validator(match: Match) -> bool:
+        copy.copy(match).children.append(Match(*match.span, name="added", input_string=match.input_string))
+        return len(match) == 1
+
+    rebulk = Rebulk()
+    rebulk.chain(validator=validator).regex(r"\d", name="digit").repeater("+")
+
+    assert [child.name for child in rebulk.matches("12")[0].children] == ["digit", "added"]
+
+
 def test_chain_shortened_match_does_not_keep_the_tags_its_validator_added() -> None:
     def validator(match: Match) -> bool:
         match.tags.append(f"length{len(match)}")

@@ -730,7 +730,7 @@ def _move_match(match: Match, input_string: str, offset: int) -> None:
             _move_match(child, input_string, offset)
         match.children = Matches(children, input_string)
     else:
-        match._children = None
+        match._children = Matches(None, input_string) if match._chain_content else None
     if match.parent:
         _move_match(match.parent, input_string, offset)
 

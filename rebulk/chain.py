@@ -117,7 +117,11 @@ class _BuiltState:
     def restore(self) -> None:
         vars(self._match).update(self._attributes)
         self._match.tags = list(self._tags)
-        self._match._children = Matches(self._children, self._match.input_string) if self._children else None
+        # Without children, only a chain match would compute them again.
+        if self._children or (self._match._chain_content and self._match._children is not None):
+            self._match._children = Matches(self._children, self._match.input_string)
+        else:
+            self._match._children = None
 
 
 class _ChainContent:
@@ -134,6 +138,7 @@ class _ChainContent:
         self._states: dict[int, _BuiltState] = {}
         self.dropped = 0
         self._children: list[Match] | None = self._collect(matches)
+        self._given: Matches | None = None
 
     def _collect(self, matches: list[Match]) -> list[Match]:
         children: list[Match] = []
@@ -153,11 +158,13 @@ class _ChainContent:
         return [step for step in self._steps if step.rank >= self.dropped]
 
     def read_children(self, input_string: str | None) -> Matches:
-        children = self._children
-        if children is None:
-            children = self._collect([match for step in self.steps for match in step.matches])
-        self._keep_states()
-        return Matches(children, input_string)
+        if self._given is None:
+            children = self._children
+            if children is None:
+                children = self._collect([match for step in self.steps for match in step.matches])
+            self._keep_states()
+            self._given = Matches(children, input_string)
+        return self._given
 
     def _keep_states(self) -> None:
         if not self._states:
@@ -172,19 +179,24 @@ class _ChainContent:
         """
         Turn a match into each shorter one, from the state it is in, then back into its last whole state.
         """
+        self._match = match
         built = {**vars(match), "tags": list(match.tags)}
         self._states = {}
         if match._children is not None:
             self._keep_states()
         yield
         refused = dict(vars(match))
-        for start, end, position in self._drop_steps():
+        whole = self._children, self._given
+        for shortened, (start, end, position) in enumerate(self._drop_steps()):
             self._restore_states()
+            if self._states or not shortened:
+                self._collect([match for step in self.steps for match in step.matches])
             vars(match).update(built, tags=list(built["tags"]), _children=None, _raw_start=None, _raw_end=None)
             match.start, match.end = start, end
             match._chain_position = None if position is None else (end, position)
             yield
         self.dropped = 0
+        self._children, self._given = whole
         vars(match).update(refused)
 
     def _restore_states(self) -> None:
@@ -226,6 +238,7 @@ class _ChainContent:
         for dropped, extent in enumerate(reversed(left), 1):
             if extent is not None:
                 self.dropped = dropped
+                self._given = None
                 yield extent
 
 
@@ -424,7 +437,10 @@ class Chain(Pattern):
         process = super()._process_match
         if not child or match._chain_content is None:
             return process(match, match_index, child=child)
-        return any(process(match, match_index, child=True) for _ in match._chain_content.shorten(match))
+        accepted = any(process(match, match_index, child=True) for _ in match._chain_content.shorten(match))
+        if accepted:
+            match.children = match.children
+        return accepted
 
     def _accept_match(self, match: Match, match_index: int) -> Match | None:
         content = match._chain_content
@@ -437,6 +453,8 @@ class Chain(Pattern):
             if content.dropped and (not isinstance(processed, Match) or processed.end <= processed.start):
                 continue
             if self._process_match(processed, match_index):
+                # An outer chain needs the children of its own matches.
+                match.children = match.children
                 return processed
         return None
 
