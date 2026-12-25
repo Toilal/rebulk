@@ -10,6 +10,7 @@ import pytest
 
 from rebulk.pattern import FunctionalPattern, Pattern, RePattern, StringPattern
 
+from .. import remodule
 from ..chain import Chain, _BuiltState
 from ..match import Match, Matches
 from ..rebulk import Rebulk
@@ -2784,26 +2785,75 @@ def test_chain_calls_grow_with_its_string_when_its_first_part_has_several_patter
         assert third - second == second - first > 0
 
 
+class _CountingRegex:
+    def __init__(self, pattern: str) -> None:
+        self._regex = remodule.re.compile(pattern)
+        self.searched: list[int] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._regex, name)
+
+    def finditer(self, string: str, pos: int) -> Iterator[Any]:
+        self.searched.append(pos)
+        return iter(self._regex.finditer(string, pos))
+
+
 @pytest.mark.parametrize("nested", [False, True])
 def test_chain_searches_an_absent_pattern_of_its_first_part_once(nested: bool) -> None:
-    searched: list[int] = []
-
-    class CountingPattern(RePattern):
-        def _match_from(
-            self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
-        ) -> Iterator[Match]:
-            if pattern.pattern == "a":
-                searched.append(start)
-            return super()._match_from(pattern, input_string, start, context)
-
+    absent = _CountingRegex("a")
     rebulk = Rebulk()
     outer: Any = rebulk.chain()
     chain = outer.chain() if nested else outer
-    chain.regex(r"\d", "a")._chain.parts[0].pattern = CountingPattern(r"\d", "a")
+    chain.regex(r"\d", "b")._chain.parts[0].pattern._patterns[1] = absent
     outer.string("x")
 
     assert not rebulk.matches("1 " * 50)
-    assert searched == [0]
+    assert absent.searched == [0]
+
+
+class _AtStartPattern(RePattern):
+    def _match_from(
+        self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> Iterator[Match]:
+        return (match for match in super()._match_from(pattern, input_string, start, context) if match.start == start)
+
+
+@pytest.mark.parametrize("repeater", ["1", "+"])
+def test_chain_searches_again_the_patterns_of_a_class_that_depends_on_where_the_search_starts(repeater: str) -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("-").regex("a", "b").repeater(repeater)
+    part.pattern = _AtStartPattern("a", "b")
+
+    assert [m.span for m in rebulk.matches("-1 -a")] == [(3, 5)]
+
+
+@pytest.mark.skipif(not remodule.REGEX_ENABLED, reason="re has no pattern that depends on where the search starts")
+@pytest.mark.parametrize(
+    ("patterns", "input_string", "expected"),
+    [
+        ((r"\Ga", r"\Gb"), "-1 -a!", [(3, 6)]),
+        ((r"x\Ka", "q"), "-xa!", []),
+        ((r"-\Ka", "a"), "-a!", [(0, 3)]),
+        ((r"1(*SKIP)2|a", "b"), "-1a -a!", [(4, 7)]),
+        ((r"\\G", "a"), "-a!", [(0, 3)]),
+        (("a", "b"), "-1 -a!", [(3, 6)]),
+    ],
+)
+def test_chain_searches_again_the_patterns_that_depend_on_where_the_search_starts(
+    patterns: tuple[str, str], input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("-").regex(*patterns).string("!")
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.skipif(not remodule.REGEX_ENABLED, reason="re has no pattern that sets the start of its match")
+def test_chain_first_part_sets_the_start_of_its_match_after_the_start_of_the_search() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"x\Ka", "q").repeater("+").string("!")
+
+    assert [m.span for m in rebulk.matches("xa!")] == [(1, 3)]
 
 
 def test_chain_lowers_the_case_of_its_string_once() -> None:

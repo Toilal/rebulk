@@ -11,7 +11,15 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from .loose import call
 from .match import Match, Matches
-from .pattern import BasePattern, Pattern, filter_match_kwargs, next_position, position_past_end
+from .pattern import (
+    BasePattern,
+    Pattern,
+    RePattern,
+    StringPattern,
+    filter_match_kwargs,
+    next_position,
+    position_past_end,
+)
 from .remodule import re
 
 if TYPE_CHECKING:
@@ -76,36 +84,30 @@ class _LeadingParts:
         if _is_searched_as_chain(pattern):
             return self.positions(pattern, start)
 
-        if not _depends_on_start(pattern):
-            found_at = [self._first_position(part, index, start) for index in range(len(pattern.patterns))]
-            return sorted(position for position in found_at if position is not None)[:1]
-
         searched_from, positions = self._found.get(part, (start + 1, []))
-        if searched_from <= start and positions == [start]:
+        if searched_from <= start and (
+            positions == [start] or (not _depends_on_start(pattern) and (not positions or positions[0] > start))
+        ):
             return positions
 
-        found = [self._search(pattern, base_pattern, start) for base_pattern in pattern.patterns]
-        positions = sorted(match.raw_start for matches in found for match in itertools.islice(matches, 1))[:1]
+        found = [self.first_position(part, index, start) for index in range(len(pattern.patterns))]
+        positions = sorted(position for position in found if position is not None)[:1]
         self._found[part] = start, positions
         return positions
 
-    def _first_position(self, part: ChainPart, index: int, start: int) -> int | None:
+    def first_position(self, part: ChainPart, index: int, start: int) -> int | None:
+        """
+        Position where one of the patterns of a part is first found from a position, if any.
+        """
         searched_from, position = self._first_positions.get((part, index), (start + 1, None))
-        if searched_from > start or (position is not None and position < start):
-            position = next((match.raw_start for match in self._matches_after(part, index, start)), None)
+        if searched_from <= start and (position is None or position >= start):
+            return position
+        pattern = part.pattern
+        base_pattern = pattern.patterns[index]
+        position = next((match.raw_start for match in self._search(pattern, base_pattern, start)), None)
+        if _is_found_from_anywhere_before(pattern, base_pattern):
             self._first_positions[part, index] = start, position
         return position
-
-    def _matches_after(self, part: ChainPart, index: int, start: int) -> Iterator[Match]:
-        matches = part.pattern._match_from(part.pattern.patterns[index], self._input_string, start, self._context)
-        return (match for match in matches if match.raw_start >= start)
-
-    def first_match(self, part: ChainPart, index: int, start: int) -> list[Match]:
-        """
-        Computes the first unprocessed match of one of the patterns of a part from a position, if any.
-        """
-        position = self._first_position(part, index, start)
-        return [] if position is None else list(itertools.islice(self._matches_after(part, index, position), 1))
 
     def _search(self, pattern: Pattern, base_pattern: Any, start: int) -> Iterator[Match]:
         matches = pattern._match_from(base_pattern, self._input_string, start, self._context)
@@ -314,6 +316,17 @@ def _depends_on_start(pattern: Pattern) -> bool:
     Check if a pattern is only given the text that follows the position it is searched from.
     """
     return type(pattern)._match_from is Pattern._match_from
+
+
+def _is_found_from_anywhere_before(pattern: Pattern, base_pattern: Any) -> bool:
+    """
+    Check if the first match of a base pattern is the same whatever the position before it the search starts from.
+    """
+    search = type(pattern)._match_from
+    if search is RePattern._match_from:
+        # These depend on where the search starts, or set the start of the match after it: \G, \K, (*SKIP).
+        return not re.search(r"\\[GK]|\(\*", base_pattern.pattern)
+    return search is StringPattern._match_from
 
 
 class Chain(Pattern):
@@ -669,7 +682,14 @@ class ChainPart(BasePattern):
             if returned:
                 return next((list(found) for found_at, found in returned[index] if found_at >= position), [])
             # Going on with the previous search would miss a match that starts inside the last one it gave.
-            return leading.first_match(self, index, position)
+            base = pattern.patterns[index]
+            searched_from: int | None = position
+            if _is_found_from_anywhere_before(pattern, base):
+                searched_from = leading.first_position(self, index, position)
+            if searched_from is None:
+                return []
+            matches = pattern._match_from(base, input_string, searched_from, context)
+            return list(itertools.islice((match for match in matches if match.raw_start >= position), 1))
 
         found = [search(index, start) for index in range(len(pattern.patterns))]
         while any(found):
