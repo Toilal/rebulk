@@ -10,6 +10,7 @@ import pytest
 from ..formatters import formatters
 from ..match import Match, Matches
 from ..pattern import RePattern, StringPattern
+from ..rebulk import Rebulk
 
 if TYPE_CHECKING:
     from typing_extensions import assert_type
@@ -504,6 +505,45 @@ class TestMaches:
         assert kvalues.values_list["words"][1].value == "Two"
         assert kvalues.values_list["words"][2].value == "Two"
         assert kvalues.values_list["words"][3].value == "Three"
+
+    @pytest.mark.parametrize("enforce_list", [False, True])
+    def test_to_dict_leaves_a_declared_list_unchanged(self, enforce_list: bool) -> None:
+        declared = ["Ultimate", "Collector"]
+        rebulk = Rebulk().string("UCE", name="edition", value=declared).string("Ext", name="edition", value="Extended")
+
+        result = rebulk.matches("UCE Ext").to_dict(enforce_list=enforce_list)
+        assert result == {"edition": ["Ultimate", "Collector", "Extended"]}
+        assert declared == ["Ultimate", "Collector"]
+
+        if not enforce_list:
+            assert result.values_list["edition"] == [["Ultimate", "Collector"], "Extended"]
+
+        assert rebulk.matches("UCE").to_dict(enforce_list=enforce_list) == {"edition": ["Ultimate", "Collector"]}
+
+    @pytest.mark.parametrize("options", [{}, {"first_value": True}, {"enforce_list": True}])
+    def test_to_dict_gives_its_own_lists(self, options: dict[str, bool]) -> None:
+        declared = ["Ultimate", "Collector"]
+        matches = Rebulk().string("UCE", name="edition", value=declared).matches("UCE")
+
+        result = matches.to_dict(**options)
+        result["edition"].append("changed")
+        for value in result.values_list["edition"]:
+            assert value == ["Ultimate", "Collector"]
+            value.append("changed")
+
+        assert declared == ["Ultimate", "Collector"]
+        assert matches.to_dict(**options) == {"edition": ["Ultimate", "Collector"]}
+
+    def test_to_dict_gives_its_own_list_after_a_scalar(self) -> None:
+        declared = ["Ultimate", "Collector"]
+        rebulk = Rebulk().string("Ext", name="edition", value="Extended").string("UCE", name="edition", value=declared)
+
+        result = rebulk.matches("Ext UCE").to_dict()
+        assert result == {"edition": ["Extended", ["Ultimate", "Collector"]]}
+
+        result["edition"][1].append("changed")
+        assert declared == ["Ultimate", "Collector"]
+        assert result.values_list["edition"] == ["Extended", ["Ultimate", "Collector"]]
 
     def test_chains(self) -> None:
         input_string = "wordX 10 20 30 40 wordA, wordB, wordC 70 80 wordX"

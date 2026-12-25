@@ -357,6 +357,7 @@ return a single element. The main methods are:
 keyed by `Match.name`. With `first_value=True`, distinct values for the same name are
 wrapped into a list; with `enforce_list=True`, every value is wrapped into a list for a
 predictable, typed shape; with `details=True`, values are the full `Match` objects.
+A list value is copied: changing the result leaves the matches and their patterns as they are.
 
 ## Typed retrieval
 
