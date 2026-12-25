@@ -270,6 +270,26 @@ class TestDefaultRules:
         assert len(matches.named("tags")) == 1
         assert matches.named("tags")[0].tags == ["other"]
 
+    @pytest.mark.parametrize("alone", [True, False])
+    def test_append_tags_already_there(self, alone: bool) -> None:
+        match = Match(0, 2, tags=["b", "twice", "twice"])
+        matches = Matches([match])
+        AppendTags(["new", "b", "a", "new", "twice"]).then(matches, match if alone else [match], None)
+
+        assert match.tags == ["b", "twice", "twice", "new", "a"]
+        assert len(matches.tagged("b")) == 1
+        assert len(matches.tagged("new")) == 1
+
+    @pytest.mark.parametrize("alone", [True, False])
+    def test_remove_tags_held_twice(self, alone: bool) -> None:
+        match = Match(0, 2, tags=["twice", "other", "twice"])
+        matches = Matches([match])
+        RemoveTags(["twice", "missing"]).then(matches, match if alone else [match], None)
+
+        assert match.tags == ["other"]
+        assert not matches.tagged("twice")
+        assert len(matches.tagged("other")) == 1
+
 
 class TestEqualMatches:
     """

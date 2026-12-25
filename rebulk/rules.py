@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from types import ModuleType
 
-    from .match import Matches
+    from .match import Match, Matches
 
 log = getLogger(__name__).log
 
@@ -229,11 +229,16 @@ class AppendTags(Consequence):
         if is_iterable(removed):
             removed = list(removed)
             for match in removed:
-                match.tags.extend(self.tags)
+                self._append_tags(match)
             matches.extend(removed)
         elif removed:
-            removed.tags.extend(self.tags)
+            self._append_tags(removed)
             matches.append(removed)
+
+    def _append_tags(self, match: Match) -> None:
+        for tag in self.tags:
+            if tag not in match.tags:
+                match.tags.append(tag)
 
 
 class RemoveTags(Consequence):
@@ -250,15 +255,14 @@ class RemoveTags(Consequence):
         if is_iterable(removed):
             removed = list(removed)
             for match in removed:
-                for tag in self.tags:
-                    if tag in match.tags:
-                        match.tags.remove(tag)
+                self._remove_tags(match)
             matches.extend(removed)
         elif removed:
-            for tag in self.tags:
-                if tag in removed.tags:
-                    removed.tags.remove(tag)
+            self._remove_tags(removed)
             matches.append(removed)
+
+    def _remove_tags(self, match: Match) -> None:
+        match.tags[:] = [tag for tag in match.tags if tag not in self.tags]
 
 
 class Rules(list[CustomRule]):
