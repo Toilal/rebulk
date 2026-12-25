@@ -407,8 +407,9 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             positions = _positions_by_end(matches)
             given = list(matches)
             processed: list[Match] = self.post_processor(matches, self)
-            if raw_matches and processed:
+            if processed:
                 processed = list(processed)
+            if raw_matches and processed:
                 given_ids = {id(match) for match in given}
                 new_matches = [match for match in processed if id(match) not in given_ids]
                 _link_raw_matches(new_matches, raw_matches)
