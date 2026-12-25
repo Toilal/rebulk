@@ -98,9 +98,10 @@ class _LeadingParts:
             searched_from = self._found[part][0] if _depends_on_start(pattern) else position
             found = self._search(pattern, pattern.patterns[0], searched_from)
         if not is_found:
-            part._validate_repeater([])
             return [], []
-        return part._matches_from(self._input_string, position, self._context, found, searched_from)
+        matches, raw_matches = part._matches_from(self._input_string, position, self._context, found, searched_from)
+        part._validate_repeater(raw_matches)
+        return matches, raw_matches
 
 
 class _BuiltState:
@@ -342,7 +343,6 @@ class Chain(Pattern):
                     break
                 offset = positions[0]
             attempt_start = offset
-            chain_found = False
             current_chain_matches: list[Match] = []
             steps: list[_ChainStep] = []
             retry_position: int | None = None
@@ -358,12 +358,12 @@ class Chain(Pattern):
                         _, retry_position = min(
                             (match.initiator.raw_start, next_position(match)) for match in raw_chain_part_matches
                         )
+                    chain_part._validate_repeater(raw_chain_part_matches)
 
-                    chain_found, offset = self._to_next_chain_part(
+                    offset = self._to_next_chain_part(
                         chain_part,
                         chain_part_matches,
                         raw_chain_part_matches,
-                        chain_found,
                         offset,
                         current_chain_matches,
                         steps,
@@ -373,7 +373,7 @@ class Chain(Pattern):
                     if retry_position is not None:
                         offset = retry_position
                     break
-            if not chain_found and not leading_parts:
+            if retry_position is None and not leading_parts:
                 break
             # A validator may move the end of a match back: the next attempt still has to start further.
             offset = max(offset, attempt_start + 1)
@@ -396,17 +396,15 @@ class Chain(Pattern):
         chain_part: ChainPart,
         chain_part_matches: list[Match],
         raw_chain_part_matches: list[Match],
-        chain_found: bool,
         offset: int,
         current_chain_matches: list[Match],
         steps: list[_ChainStep],
-    ) -> tuple[bool, int]:
+    ) -> int:
         if raw_chain_part_matches:
             grouped_matches_dict = self._group_by_match_index(chain_part_matches)
             grouped_raw_matches_dict = self._group_by_match_index(raw_chain_part_matches)
 
             for match_index, grouped_raw_matches in grouped_raw_matches_dict.items():
-                chain_found = True
                 offset = next_position(grouped_raw_matches[-1])
 
                 grouped_matches = [] if chain_part.is_hidden else grouped_matches_dict.get(match_index, [])
@@ -417,7 +415,7 @@ class Chain(Pattern):
                     for step in new_steps:
                         step.matches, step.position = [], None
                 steps.extend(new_steps)
-        return chain_found, offset
+        return offset
 
     @staticmethod
     def _steps_of(chain_part: ChainPart, raw_matches: list[Match], matches: list[Match]) -> list[_ChainStep]:
@@ -572,6 +570,7 @@ class ChainPart(BasePattern):
         with_raw_matches: bool = False,
     ) -> list[Match] | tuple[list[Match], list[Match]]:
         matches, raw_matches = self._matches_from(input_string, 0, context)
+        self._validate_repeater(raw_matches)
 
         if with_raw_matches:
             return matches, raw_matches
@@ -608,8 +607,6 @@ class ChainPart(BasePattern):
         }
         matches = self._truncate_repeater(matches, input_string, start, emptied)
         raw_matches = self._truncate_repeater(raw_matches, input_string, start, emptied)
-
-        self._validate_repeater(raw_matches)
 
         return matches, raw_matches
 

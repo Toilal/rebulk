@@ -2143,6 +2143,100 @@ def test_chain_is_retried_after_its_whole_first_match_with_or_without_children(c
     assert [m.span for m in rebulk.matches("1234x")] == [(2, 5)]
 
 
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("repeater", "input_string", "expected"),
+    [
+        ("{2}", "1 23", [(2, 4)]),
+        ("{2}", "123 45", [(0, 2), (4, 6)]),
+        ("{2,}", "1 234 5", [(2, 5)]),
+        ("{2,3}", "1 2345 67", [(2, 5), (7, 9)]),
+        ("{3}", "1 23 45 678", [(8, 11)]),
+        ("{2}", "1 2 3", []),
+    ],
+)
+def test_chain_is_retried_after_its_first_part_is_repeated_too_few_times(
+    nested: bool, repeater: str, input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain()
+    if nested:
+        chain = chain.chain()
+    chain.regex(r"\d").repeater(repeater)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_is_retried_after_its_hidden_first_part_is_repeated_too_few_times() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d").repeater(2).hidden().regex("a", "1")
+
+    assert [m.span for m in rebulk.matches("12x211")] == [(5, 6)]
+
+
+@pytest.mark.parametrize("optional", [False, True])
+def test_chain_is_retried_after_or_inside_the_first_match_repeated_too_few_times(optional: bool) -> None:
+    rebulk = Rebulk()
+    chain = rebulk.chain()
+    if optional:
+        chain.string("a").repeater("?")
+    chain.regex(r"\d{3}|\d").repeater(2)
+
+    assert [m.span for m in rebulk.matches("123 45")] == ([(1, 3), (4, 6)] if optional else [(4, 6)])
+
+
+def test_chain_stops_when_its_repeated_first_part_is_not_found_any_more() -> None:
+    searched: list[int] = []
+
+    class CountingPattern(RePattern):
+        def _match_from(
+            self, pattern: Any, input_string: str, start: int, context: dict[str, Any] | None
+        ) -> Iterator[Match]:
+            searched.append(start)
+            return super()._match_from(pattern, input_string, start, context)
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d").repeater(2).pattern = CountingPattern(r"\d")
+
+    assert not rebulk.matches("1 2" + " " * 50)
+    assert searched == [0, 1, 3]
+
+
+@pytest.mark.parametrize("raw_end", [0, 2])
+def test_chain_is_retried_further_than_a_repeated_first_match_moved_back(raw_end: int) -> None:
+    def move_back(match: Match) -> bool:
+        match.raw_end = raw_end
+        return True
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d", validator=move_back).repeater(3)
+
+    assert not rebulk.matches("  1 2 3")
+
+
+def _count_repeated_first_part_calls(length: int, text: str) -> tuple[int, int]:
+    validated = 0
+
+    def validator(match: Match) -> bool:
+        nonlocal validated
+        validated += 1
+        return True
+
+    rebulk = Rebulk().defaults(validator=validator)
+    rebulk.chain().regex(r"\d").repeater(3)
+
+    return len(rebulk.matches(text * length)), validated
+
+
+@pytest.mark.parametrize(("text", "kept"), [("1 ", 0), ("12 ", 0), ("12 345 ", 1)])
+def test_chain_calls_grow_with_its_string_when_its_first_part_is_repeated(text: str, kept: int) -> None:
+    counts = [_count_repeated_first_part_calls(length, text) for length in (50, 100, 150)]
+    assert [matches for matches, _ in counts] == [50 * kept, 100 * kept, 150 * kept]
+
+    first, second, third = (validated for _, validated in counts)
+    assert third - second == second - first > 0
+
+
 @pytest.mark.parametrize("repeater", ["?", "*"])
 @pytest.mark.parametrize(
     ("input_string", "expected"),
