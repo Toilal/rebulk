@@ -370,6 +370,8 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         accepted = self._accept_match(match, match_index)
         if not accepted:
             return
+        if accepted is not match:
+            accepted._replaced = match
         match = accepted
 
         for child in match.children:
