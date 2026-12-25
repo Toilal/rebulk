@@ -712,6 +712,15 @@ class TestMaches:
         assert len(chain_after) == 2
         assert [match.value for match in chain_after] == ["70", "80"]
 
+    def test_chain_past_the_end_of_the_input_string(self) -> None:
+        first, last = Match(0, 2), Match(8, 10)
+        matches = Matches([first, last], "ab-")
+
+        assert matches.chain_before(8, "-") == []
+        assert matches.chain_before(10, "-") == [last]
+        assert matches.chain_after(2, "-") == []
+        assert matches.chain_after(0, "-") == [first]
+
     def test_holes(self) -> None:
         input_string = "1" * 10 + "2" * 10 + "3" * 10 + "4" * 10 + "5" * 10 + "6" * 10 + "7" * 10
 
@@ -783,6 +792,19 @@ class TestMaches:
 
         assert [hole.span for hole in matches.holes()] == [(2, 3)]
         assert [hole.span for hole in matches.holes(1, 3)] == [(2, 3)]
+
+    def test_holes_seps_of_an_empty_input_string(self) -> None:
+        assert Matches(input_string="").holes(seps="-") == []
+
+    def test_holes_seps_without_an_input_string(self) -> None:
+        with pytest.raises(AssertionError, match="input_string must be defined"):
+            Matches([Match(0, 2)]).holes(seps="-")
+
+    def test_holes_seps_past_the_end_of_the_input_string(self) -> None:
+        matches = Matches([Match(0, 2), Match(8, 10)], "abc")
+
+        assert [hole.span for hole in matches.holes(seps="-")] == [(2, 8)]
+        assert matches.holes(seps="-") == matches.holes()
 
     def test_holes_from_a_match(self) -> None:
         input_string = "ab cd ef"
