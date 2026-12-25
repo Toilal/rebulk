@@ -729,7 +729,8 @@ def _link_raw_match(match: Match, raw_match: Match) -> None:
 
 def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
     """
-    Link each new match returned by a post processor to the last raw match that starts at or before it.
+    Link each new match returned by a post processor to the raw match it is a copy of, else to the last one that
+    starts at or before it.
 
     From several patterns, raw matches may start at the same position: the one that goes the furthest is taken.
     """
@@ -739,7 +740,9 @@ def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
     for match in matches:
         initiator = match.initiator
         raw_match = initiator if id(initiator) in raw_ids else initiator._replaced
-        _link_raw_match(match, raw_match or ordered[max(bisect_right(starts, initiator.raw_start) - 1, 0)])
+        if raw_match is None or id(raw_match) not in raw_ids:
+            raw_match = ordered[max(bisect_right(starts, initiator.raw_start) - 1, 0)]
+        _link_raw_match(match, raw_match)
 
 
 def _keep_cut(match: Match, raw_match: Match, position: int) -> None:

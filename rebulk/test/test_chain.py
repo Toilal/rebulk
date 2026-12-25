@@ -1471,6 +1471,22 @@ def test_chain_part_goes_on_after_a_shorter_match_its_validator_emptied() -> Non
     assert [[c.raw for c in m.children] for m in rebulk.matches("1-2-3-")] == [["1", "3"]]
 
 
+@pytest.mark.parametrize("repeater", [1, 2, 3, "+"])
+@pytest.mark.parametrize("input_string", ["12-3-", "123", "1-2-"])
+def test_chain_part_post_processor_copies_the_matches_of_several_patterns(
+    input_string: str, repeater: int | str
+) -> None:
+    def copy_all(matches: list[Match], pattern: Any) -> list[Match]:
+        return [copy.copy(match) for match in matches]
+
+    def results(**options: Any) -> list[tuple[str | None, list[str | None]]]:
+        rebulk = Rebulk()
+        rebulk.chain().regex(r"\d", r"\d-", **options).repeater(repeater)
+        return [(m.raw, [c.raw for c in m.children]) for m in rebulk.matches(input_string)]
+
+    assert results(post_processor=copy_all) == results()
+
+
 def test_chain_part_post_processor_copies_the_new_matches_of_a_match_processor() -> None:
     def copy_all(matches: list[Match], pattern: Any) -> list[Match]:
         return [copy.copy(match) for match in matches]

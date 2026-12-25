@@ -1028,7 +1028,7 @@ class Match:
         # Where a chain goes on, when it is past the end of the match (raw end, or text its validator emptied): this
         # end, and the position the chain reached.
         self._chain_position: tuple[int, int] | None = None
-        # The match found by the pattern, when a processor returned this one in its place.
+        # The match found by the pattern, when this one is a copy of it or was returned in its place by a processor.
         self._replaced: Match | None = None
         # What a chain match is made of, from which its children are read.
         self._chain_content: _ChainContent | None = None
@@ -1040,6 +1040,7 @@ class Match:
         clone = self.__class__.__new__(self.__class__)
         clone.__dict__.update(self.__dict__)
         clone.tags = list(self.tags)
+        clone._replaced = self._replaced or self
         return clone
 
     @property
