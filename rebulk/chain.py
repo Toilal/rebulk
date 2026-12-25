@@ -467,8 +467,10 @@ class Chain(Pattern):
 
                 grouped_matches = [] if chain_part.is_hidden else grouped_matches_dict.get(match_index, [])
                 new_steps = self._steps_of(chain_part, grouped_raw_matches, grouped_matches)
-                if chain_part.is_hidden or self._chain_breaker_eval(
-                    current_chain_matches + grouped_matches, input_string
+                if (
+                    chain_part.is_hidden
+                    or not self.chain_breaker
+                    or not self.chain_breaker(Matches(current_chain_matches + grouped_matches, input_string))
                 ):
                     current_chain_matches.extend(grouped_matches)
                 elif grouped_matches:
@@ -530,9 +532,6 @@ class Chain(Pattern):
         match._chain_position = (end, positions[-1]) if positions else None
         match._chain_content = _ChainContent(match, current_chain_matches, steps)
         return match
-
-    def _chain_breaker_eval(self, matches: list[Match], input_string: str) -> bool:
-        return not self.chain_breaker or not self.chain_breaker(Matches(matches, input_string))
 
     @staticmethod
     def _group_by_match_index(matches: Iterable[Match]) -> dict[int, list[Match]]:
