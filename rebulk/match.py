@@ -1030,6 +1030,8 @@ class Match:
         self._chain_position: tuple[int, int] | None = None
         # The match found by the pattern, when this one is a copy of it or was returned in its place by a processor.
         self._replaced: Match | None = None
+        # Where a chain goes on after the last of the raw matches that a post processor merged into this one.
+        self._merged_position: int | None = None
         # What a chain match is made of, from which its children are read.
         self._chain_content: _ChainContent | None = None
         # Set by Pattern processing for matches produced by repeated/multi patterns.

@@ -1576,6 +1576,13 @@ def _moved_match(match: Match, start: int, end: int) -> Match:
     return Match(match.start + start, match.end + end, name="digit", input_string=match.input_string)
 
 
+def _copied_match(match: Match, start: int, end: int) -> Match:
+    copied = copy.copy(match)
+    copied.start += start
+    copied.end += end
+    return copied
+
+
 @pytest.mark.parametrize("processor", _PROCESSORS)
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize(
@@ -1616,6 +1623,38 @@ def test_repeated_chain_part_goes_on_after_the_match_its_processor_replaced(
 
     matches = rebulk.matches(input_string)
     assert [(m.raw, [c.raw for c in m.children.named("digit")]) for m in matches] == expected
+
+
+@pytest.mark.parametrize("make", [_moved_match, _copied_match])
+@pytest.mark.parametrize(
+    ("sizes", "repeater", "input_string", "expected"),
+    [
+        ([2, 2], "+", "1-2-3-4-", [["1-2-", "3-4-"]]),
+        ([1, 2, 1], "+", "1-2-3-4-", [["1-", "2-3-", "4-"]]),
+        ([4], "+", "1-2-3-4-", [["1-2-3-4-"]]),
+        ([2, 2], 2, "1-2-3-4-", [["1-2-"], ["3-4-"]]),
+        ([2, 1], "+", "1-2- 3-", [["1-2-"], ["3-"]]),
+        ([1, 2], "+", "1- 2-3-", [["1-"], ["2-3-"]]),
+    ],
+)
+def test_repeated_chain_part_post_processor_merges_matches(
+    sizes: list[int],
+    repeater: int | str,
+    input_string: str,
+    expected: list[list[str]],
+    make: Callable[[Match, int, int], Match],
+) -> None:
+    bounds = [(sum(sizes[:i]), sum(sizes[: i + 1]) - 1) for i in range(len(sizes))]
+    starts = [index for index, char in enumerate(input_string) if char.isdigit()]
+    merged = {starts[first]: starts[last] + 2 for first, last in bounds}
+
+    def merge(matches: list[Match], pattern: Any) -> list[Match]:
+        return [make(match, 0, merged[match.start] - match.end) for match in matches if match.start in merged]
+
+    rebulk = Rebulk()
+    rebulk.chain().regex(r"\d-", post_processor=merge).repeater(repeater)
+
+    assert [[c.raw for c in m.children] for m in rebulk.matches(input_string)] == expected
 
 
 def test_repeated_chain_part_goes_on_after_a_copy_of_a_shorter_match() -> None:
