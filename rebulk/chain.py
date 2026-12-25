@@ -637,6 +637,9 @@ class ChainPart(BasePattern):
         def found(match: Match) -> Match:
             return match.initiator._replaced or match.initiator
 
+        def position_after(match: Match) -> int:
+            return max(next_position(found(match)), match.initiator._merged_position or 0)
+
         def is_gap(position: int, following: Match) -> bool:
             while position in emptied:
                 position = emptied[position]
@@ -650,7 +653,7 @@ class ChainPart(BasePattern):
 
         j = 1
         for i in range(len(matches) - 1):
-            if is_gap(next_position(found(matches[i])), matches[i + 1]):
+            if is_gap(position_after(matches[i]), matches[i + 1]):
                 break
             j += 1
         truncated = matches[:j]

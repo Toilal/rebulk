@@ -6,7 +6,7 @@ Abstract pattern class definition along with various implementations (regexp, st
 from __future__ import annotations
 
 from abc import ABCMeta, abstractmethod
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 from . import debug
@@ -732,6 +732,7 @@ def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
     Link each new match returned by a post processor to the raw match it is a copy of, else to the last one that
     starts at or before it.
 
+    A new match longer than its raw match is merged from the next ones it covers.
     From several patterns, raw matches may start at the same position: the one that goes the furthest is taken.
     """
     raw_ids = {id(raw_match) for raw_match in raw_matches}
@@ -743,6 +744,8 @@ def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
         if raw_match is None or id(raw_match) not in raw_ids:
             raw_match = ordered[max(bisect_right(starts, initiator.raw_start) - 1, 0)]
         _link_raw_match(match, raw_match)
+        if initiator.raw_end > next_position(raw_match):
+            initiator._merged_position = next_position(ordered[bisect_left(starts, initiator.raw_end) - 1])
 
 
 def _keep_cut(match: Match, raw_match: Match, position: int) -> None:
