@@ -401,7 +401,7 @@ return a single element. The main methods are:
 
 Lookups follow the matches added, replaced and removed. A match whose position, name or tags
 change after a lookup is still found by that lookup under its former values, until a match is
-removed or replaced. `range` compares the current positions.
+removed, replaced or inserted before others. `range` compares the current positions.
 
 ```python
 >>> matches = Rebulk().regex(r'\d{4}', name="year").string("Big Buck Bunny", name="title") \
