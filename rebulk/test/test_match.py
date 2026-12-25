@@ -286,6 +286,19 @@ class TestMatchesClass:
         assert matches[1] == self.match4
         assert matches[2] == self.match3
 
+    def test_lookups_after_an_addition(self) -> None:
+        kept = Match(0, 2, name="kept", tags=["kept"])
+        added = Match(3, 5, name="new", tags=["new"])
+        matches = Matches([kept])
+        self._look_up(matches)
+        assert matches.max_end == 2
+
+        matches.append(added)
+
+        assert matches.max_end == 5
+        assert matches.named("new") == matches.tagged("new") == [added]
+        assert matches.starting(3) == matches.ending(5) == matches.at_index(4) == [added]
+
     @pytest.mark.parametrize("index", [1, slice(1, 2)])
     def test_lookups_after_a_replacement(self, index: int | slice) -> None:
         kept = Match(0, 2, name="kept", tags=["kept"])
