@@ -1195,16 +1195,31 @@ def test_chain_shorter_match_does_not_get_back_the_children_its_nested_chain_emp
     assert [match.span for match in rebulk.matches("12xx")] == [(0, 2)]
 
 
-def test_chain_shortened_copy_is_the_parent_of_its_children() -> None:
+@pytest.mark.parametrize(
+    ("input_string", "expected"),
+    [
+        ("12-x", []),
+        ("12-x 1-x", [(5, 8), (5, 6), (6, 7), (5, 7), (7, 8)]),
+    ],
+)
+def test_chain_is_refused_with_the_match_of_its_nested_chain(
+    input_string: str, expected: list[tuple[int, int]]
+) -> None:
     rebulk = Rebulk()
-    outer: Any = rebulk.chain(validator={"__children__": lambda match: len(match) == 1}, validate_all=True)
-    outer.chain(pre_match_processor=copy.copy).regex(r"\d").repeater("+")
+    outer: Any = rebulk.chain(every=True, validator={"__children__": lambda match: len(match) <= 2})
+    outer.chain().regex(r"\d").repeater("+").regex("-").repeater("?")
+    outer.string("x")
 
-    children = rebulk.matches("123")[0].children
-    shortened = children[-1]
-    assert [child.span for child in children] == [(0, 1), (1, 2), (2, 3), (0, 1)]
-    assert shortened.children[0].parent is shortened
-    assert children[1].parent is shortened
+    assert [match.span for match in rebulk.matches(input_string)] == expected
+
+
+def test_nested_chain_refused_by_its_own_validator_is_shortened_before_its_outer_chain_validates_it() -> None:
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain(every=True, validator={"__children__": lambda match: len(match) <= 2})
+    outer.chain(validator=lambda match: len(match) <= 2).regex(r"\d").repeater("+")
+    outer.string("3")
+
+    assert [match.span for match in rebulk.matches("123")] == [(0, 3), (0, 1), (1, 2), (0, 2), (2, 3)]
 
 
 def test_chain_match_shares_its_children_with_its_copies() -> None:
@@ -1505,7 +1520,11 @@ def test_nested_chain_with_an_overridden_match_goes_on_from_the_end_of_its_short
     nested.regex(r"\d-", validator=_trim_dash).repeater("+")
     outer.regex(r"\d-", validator=_trim_dash)
 
-    assert [match.span for match in rebulk.matches("xyz1-2-")] == [(0, 6)]
+    (match,) = rebulk.matches("xyz1-2-")
+    assert (match.span, [child.span for child in match.children]) == (
+        (0, 6),
+        [(0, 3), (3, 4), (3, 4), (5, 6)],
+    )
 
 
 def test_nested_chain_uses_an_overridden_match() -> None:
