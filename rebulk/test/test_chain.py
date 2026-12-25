@@ -1523,6 +1523,21 @@ def test_chain_part_goes_on_from_its_own_text_after_a_longer_match_was_emptied()
     assert [m.raw for m in rebulk.matches("1-2")] == ["-", "2"]
 
 
+@pytest.mark.parametrize("processor", ["pre_match_processor", "post_match_processor"])
+@pytest.mark.parametrize(("input_string", "expected"), [("a1", ["a"]), ("1a", ["1", "a"]), ("a", ["a"]), ("1", ["1"])])
+def test_chain_drops_a_moved_match_with_its_own_repetition(
+    processor: str, input_string: str, expected: list[str]
+) -> None:
+    def widen(match: Match) -> Match:
+        return _moved_match(match, -match.start, 0) if match.raw == "1" else match
+
+    rebulk = Rebulk()
+    options: dict[str, Any] = {processor: widen}
+    rebulk.chain(validator=lambda match: len(match) == 1).regex(r"\d", "[a-z]", **options).repeater("+")
+
+    assert [m.raw for m in rebulk.matches(input_string)] == expected
+
+
 def test_chain_part_post_processor_copies_the_new_matches_of_a_match_processor() -> None:
     def copy_all(matches: list[Match], pattern: Any) -> list[Match]:
         return [copy.copy(match) for match in matches]

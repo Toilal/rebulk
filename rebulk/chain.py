@@ -426,8 +426,8 @@ class Chain(Pattern):
             _ChainStep(chain_part, raw.match_index, raw.raw_start, next_position(raw), [], None) for raw in raw_matches
         ]
         for match in matches:
-            initiator = match.initiator
-            # A new match returned by a processor goes with the raw match it follows.
+            initiator = match.initiator._replaced or match.initiator
+            # A match without its raw match goes with the one it follows.
             index = max(
                 range(len(steps)),
                 key=lambda i: (
