@@ -429,6 +429,11 @@ class TestMatchesClass:
         assert matches.conflicting(Match(1, 3)) == [before, across]
         assert matches.conflicting(Match(4, 6)) == []
 
+    def test_conflicting_of_an_empty_match(self) -> None:
+        matches = Matches([Match(0, 2), Match(1, 1)])
+
+        assert matches.conflicting(Match(1, 1)) == []
+
     def test_conflicting_leaves_out_equal_matches(self) -> None:
         match, equal, other = Match(0, 2), Match(0, 2), Match(1, 3)
         matches = Matches([match, equal, other])
