@@ -1332,6 +1332,58 @@ def test_child_attached_elsewhere_by_a_processor_keeps_its_parent() -> None:
     assert [child.parent for child in match.children] == [other, match]
 
 
+def _read_children_of_the_original_after_copy(match: Match) -> Match:
+    copied = copy.copy(match)
+    assert match.children
+    return copied
+
+
+def _copy_the_whole_match_only(match: Match) -> Match:
+    return copy.copy(match) if len(match) == 3 else match
+
+
+@pytest.mark.parametrize(
+    "copy_match",
+    [
+        copy.copy,
+        copy.deepcopy,
+        _read_children_and_copy,
+        _read_children_of_the_original_after_copy,
+        _copy_the_whole_match_only,
+    ],
+)
+@pytest.mark.parametrize("length", [3, 2, 1])
+def test_chain_validator_sees_the_copy_of_its_processor_as_the_parent_of_the_children(
+    copy_match: Callable[[Match], Match], length: int
+) -> None:
+    seen: list[tuple[int, bool]] = []
+
+    def validator(match: Match) -> bool:
+        seen.append((len(match), all(child.parent is match for child in match.children)))
+        return len(match) == length
+
+    rebulk = Rebulk()
+    rebulk.chain(pre_match_processor=copy_match, validator=validator).regex(r"\d").repeater("+")
+    match = rebulk.matches("123")[0]
+
+    assert seen[: 4 - length] == [(seen_length, True) for seen_length in range(3, length - 1, -1)]
+    assert [child.parent for child in match.children] == [match] * length
+
+
+def test_chain_match_stays_the_parent_of_its_children_read_from_a_copy() -> None:
+    copies: list[Match] = []
+
+    def validator(match: Match) -> bool:
+        copies.append(copy.copy(match))
+        return bool(copies[-1].children)
+
+    rebulk = Rebulk()
+    rebulk.chain(validator=validator).regex(r"\d").repeater("+")
+    match = rebulk.matches("12")[0]
+
+    assert all(child.parent is match for child in match.children)
+
+
 def _count_shortening_work(length: int, kept: int) -> tuple[int, int]:
     validated = 0
     work = 0

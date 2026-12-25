@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any, cast
 
@@ -10,6 +11,7 @@ import pytest
 
 from ..match import Match
 from ..pattern import FunctionalPattern, Pattern, RePattern, StringPattern
+from ..rebulk import Rebulk
 from ..remodule import REGEX_ENABLED
 
 
@@ -132,6 +134,31 @@ class TestStringPattern:
         matches = cast("list[Match]", list(pattern.matches(self.input_string)))
 
         assert len(matches) == 0
+
+    @pytest.mark.parametrize("copies", [1, 2])
+    def test_post_processor_copy_is_the_parent_of_the_children(self, copies: int) -> None:
+        def copy_parents(matches: list[Match], pattern: Pattern) -> list[Match]:
+            children = [match for match in matches if match.parent]
+            return [copy.copy(match) for match in matches if not match.parent for _ in range(copies)] + children
+
+        matches = RePattern(r"(\d)(\d)", every=True, post_processor=copy_parents).matches("12")
+
+        parent = matches[copies - 1]
+        assert [match.span for match in matches] == [(0, 2)] * copies + [(0, 1), (1, 2)]
+        assert all(child.parent is parent for child in parent.children)
+        assert all(child.parent is parent for child in matches[copies:])
+
+    def test_post_processor_copies_parents_and_children(self) -> None:
+        def copy_all(matches: list[Match], pattern: Pattern) -> list[Match]:
+            return [copy.copy(match) for match in matches]
+
+        rebulk = Rebulk().regex(r"(\d)(\d)", every=True, post_processor=copy_all)
+        outer: Any = rebulk.chain(every=True)
+        outer.chain(every=True, post_processor=copy_all).regex(r"[a-z]").repeater("+")
+        outer.string("-")
+
+        assert [match.span for match in rebulk.matches("12")] == [(0, 2), (0, 1), (1, 2)]
+        assert [match.span for match in rebulk.matches("ab-")] == [(0, 3), (0, 2), (0, 1), (1, 2), (2, 3)]
 
     def test_post_processor_returns_none(self) -> None:
         pattern = StringPattern("Abyssinian", post_processor=lambda matches, pattern: None)
