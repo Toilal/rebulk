@@ -181,7 +181,6 @@ class _ChainContent:
         """
         Turn a match into each shorter one, from the state it is in, then back into its last whole state.
         """
-        self._match = match
         built = {**vars(match), "tags": list(match.tags)}
         self._states = {}
         if match._children is not None:
@@ -216,8 +215,7 @@ class _ChainContent:
 
         It stops at the first part that would have fewer repetitions than its repeater asks for.
         """
-        steps = self._steps = self.steps
-        self.dropped = 0
+        steps = self._steps
         self._children = None
         parts = [list(part_steps) for _, part_steps in itertools.groupby(steps, lambda step: id(step.part))]
         # Several patterns of a part may give their matches in another order than the one of the string.
@@ -442,26 +440,6 @@ class Chain(Pattern):
             for match in step.matches:
                 match._chain_position = None if step.position is None else (match.end, step.position)
         return steps
-
-    def _process_match(self, match: Match, match_index: int, child: bool = False) -> bool:
-        """
-        Handle a match
-        :param match:
-        :type match:
-        :param match_index:
-        :type match_index:
-        :param child:
-        :type child:
-        :return:
-        :rtype:
-        """
-        process = super()._process_match
-        if not child or match._chain_content is None:
-            return process(match, match_index, child=child)
-        accepted = any(process(match, match_index, child=True) for _ in match._chain_content.shorten(match))
-        if accepted:
-            match.children = match.children
-        return accepted
 
     def _accept_match(self, match: Match, match_index: int) -> Match | None:
         content = match._chain_content
