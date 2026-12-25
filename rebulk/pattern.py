@@ -408,9 +408,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         if self.post_processor:
             positions = _positions_by_end(matches)
             given = list(matches)
-            processed: list[Match] = self.post_processor(matches, self)
-            if processed:
-                processed = list(processed)
+            processed: list[Match] = list(self.post_processor(matches, self) or ())
             if raw_matches and processed:
                 given_ids = {id(match) for match in given}
                 new_matches = [match for match in processed if id(match) not in given_ids]
