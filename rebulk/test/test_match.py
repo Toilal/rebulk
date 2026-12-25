@@ -299,6 +299,16 @@ class TestMatchesClass:
         assert isinstance(slice_markers, Markers)
         assert list(slice_markers) == [second, third]
 
+    def test_markers_constructor(self) -> None:
+        marker = Match(0, 1, marker=True)
+
+        markers = Markers([marker], "abc")
+
+        assert list(markers) == markers.at_index(0) == [marker]
+        assert markers.input_string == "abc"
+        with pytest.raises(AssertionError):
+            Markers([Match(0, 1)], "abc")
+
     def test_remove_slices(self) -> None:
         matches = Matches()
         matches.append(self.match1)
