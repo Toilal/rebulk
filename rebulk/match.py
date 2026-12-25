@@ -672,14 +672,14 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :return:
         :rtype:
         """
-        ret = _BaseMatches._base()
+        ret = _BaseMatches._base([match])
 
         for i in range(*match.span):
             for at_match in self.at_index(i):
-                if at_match != match and at_match not in ret:
+                if at_match not in ret:
                     ret.append(at_match)
 
-        return filter_index(ret, predicate, index)
+        return filter_index(ret[1:], predicate, index)
 
     @overload
     def at_match(self, match: Match, predicate: int) -> Match | None: ...
