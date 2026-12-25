@@ -414,10 +414,20 @@ removed or replaced. `range` compares the current positions.
 ### Converting to a dict
 
 `to_dict(details=False, first_value=False, enforce_list=False)` returns an ordered dict
-keyed by `Match.name`. With `first_value=True`, distinct values for the same name are
-wrapped into a list; with `enforce_list=True`, every value is wrapped into a list for a
-predictable, typed shape; with `details=True`, values are the full `Match` objects.
+keyed by `Match.name`. By default, distinct values for the same name are wrapped into a
+list; with `first_value=True`, only the first one is kept; with `enforce_list=True`, every
+value is wrapped into a list for a predictable, typed shape; with `details=True`, values are
+the full `Match` objects.
 A list value is copied: changing the result leaves the matches and their patterns as they are.
+
+```python
+>>> matches = Rebulk().regex(r'\d+', name="number").matches("1 2 1")
+>>> matches.to_dict()["number"]
+['1', '2']
+>>> matches.to_dict(first_value=True)["number"]
+'1'
+
+```
 
 ## Typed retrieval
 
