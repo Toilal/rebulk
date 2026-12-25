@@ -454,6 +454,53 @@ class TestMatchesClass:
         assert matches.conflicting(match) == []
         assert formatted == []
 
+    @pytest.mark.parametrize(("accepted", "expected"), [("a", 0), ("b", 1), ("ab", 0)])
+    def test_predicate_chooses_between_equal_matches(self, accepted: str, expected: int) -> None:
+        equal = [Match(1, 3, tags=["a"]), Match(1, 3, tags=["b"])]
+        wide, last = Match(0, 3), Match(2, 5)
+        matches = Matches([*equal, wide, last])
+
+        def accepts(match: Match) -> bool:
+            return any(tag in accepted for tag in match.tags)
+
+        for found in (
+            matches.conflicting(last, accepts),
+            matches.at_span((0, 3), accepts),
+            matches.at_match(wide, accepts),
+        ):
+            assert len(found) == 1
+            assert found[0] is equal[expected]
+
+        assert matches.conflicting(last, accepts, 0) is equal[expected]
+        assert matches.at_span((0, 3), accepts, 0) is equal[expected]
+        assert matches.at_match(wide, accepts, 0) is equal[expected]
+        assert matches.conflicting(last, accepts, 1) is None
+
+    def test_equal_matches_without_a_predicate(self) -> None:
+        first, second = Match(1, 3, tags=["a"]), Match(1, 3, tags=["b"])
+        wide, last = Match(0, 3), Match(2, 5)
+        matches = Matches([first, second, wide, last])
+
+        assert [id(match) for match in matches.conflicting(last)] == [id(first), id(wide)]
+        assert matches.conflicting(last, 0) is first
+        assert matches.conflicting(last, 1) is wide
+        assert matches.conflicting(last, index=1) is wide
+        assert matches.conflicting(last, 2) is None
+
+        assert [id(match) for match in matches.at_span((0, 3))] == [id(wide), id(first), id(last)]
+        assert matches.at_span((0, 3), 1) is first
+        assert matches.at_span((0, 3), 2) is last
+        assert matches.at_span((0, 3), 3) is None
+        assert [id(match) for match in matches.at_span((1, 3))] == [id(first), id(second), id(wide), id(last)]
+
+    def test_conflicting_asks_its_predicate_once_about_each_other_match(self) -> None:
+        first, second, last = Match(0, 4), Match(0, 4), Match(1, 5)
+        matches = Matches([first, second, last])
+        asked: list[int] = []
+
+        assert matches.conflicting(last, lambda match: asked.append(id(match))) == []
+        assert asked == [id(first), id(second)]
+
     def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
         read = 0
 

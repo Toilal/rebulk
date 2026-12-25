@@ -672,14 +672,16 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :return:
         :rtype:
         """
+        if isinstance(predicate, int):
+            predicate, index = None, predicate if index is None else index
+
+        overlapping = {id(at_match): at_match for i in range(*match.span) for at_match in self.at_index(i)}
         ret = _BaseMatches._base([match])
+        for at_match in overlapping.values():
+            if at_match not in ret and (not predicate or predicate(at_match)):
+                ret.append(at_match)
 
-        for i in range(*match.span):
-            for at_match in self.at_index(i):
-                if at_match not in ret:
-                    ret.append(at_match)
-
-        return filter_index(ret[1:], predicate, index)
+        return filter_index(ret[1:], None, index)
 
     @overload
     def at_match(self, match: Match, predicate: int) -> Match | None: ...
@@ -718,15 +720,15 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         """
         Retrieves a list of matches from given (start, end) tuple.
         """
-        starting = self._index_dict[span[0]]
-        ending = self._index_dict[span[1] - 1]
+        if isinstance(predicate, int):
+            predicate, index = None, predicate if index is None else index
 
-        merged = list(starting)
-        for marker in ending:
+        merged = list(self.at_index(span[0], predicate))
+        for marker in self.at_index(span[1] - 1, predicate):
             if marker not in merged:
                 merged.append(marker)
 
-        return filter_index(merged, predicate, index)
+        return filter_index(merged, None, index)
 
     @overload
     def at_index(self, pos: int, predicate: int) -> Match | None: ...
