@@ -150,8 +150,8 @@ class RemoveMatch(Consequence):
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         if is_iterable(when_response):
             ret = []
-            when_response = list(when_response)
-            for match in when_response:
+            distinct = {id(match): match for match in when_response}
+            for match in distinct.values():
                 if match in matches:
                     matches.remove(match)
                     ret.append(match)
@@ -219,7 +219,6 @@ class AppendTags(Consequence):
     def __init__(self, tags: list[str]) -> None:
         self.tags = tags
         self.remove = RemoveMatch()
-        self.append = AppendMatch()
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         removed = self.remove.then(matches, when_response, context)
@@ -227,10 +226,10 @@ class AppendTags(Consequence):
             removed = list(removed)
             for match in removed:
                 match.tags.extend(self.tags)
+            matches.extend(removed)
         elif removed:
             removed.tags.extend(self.tags)
-        if removed:
-            self.append.then(matches, removed, context)
+            matches.append(removed)
 
 
 class RemoveTags(Consequence):
@@ -241,7 +240,6 @@ class RemoveTags(Consequence):
     def __init__(self, tags: list[str]) -> None:
         self.tags = tags
         self.remove = RemoveMatch()
-        self.append = AppendMatch()
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         removed = self.remove.then(matches, when_response, context)
@@ -251,12 +249,12 @@ class RemoveTags(Consequence):
                 for tag in self.tags:
                     if tag in match.tags:
                         match.tags.remove(tag)
+            matches.extend(removed)
         elif removed:
             for tag in self.tags:
                 if tag in removed.tags:
                     removed.tags.remove(tag)
-        if removed:
-            self.append.then(matches, removed, context)
+            matches.append(removed)
 
 
 class Rules(list[CustomRule]):

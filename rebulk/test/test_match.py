@@ -377,6 +377,19 @@ class TestMatchesClass:
         for index in range(2, 6):
             assert matches.starting(index) == matches.ending(index + 1) == matches.at_index(index) == []
 
+    def test_remove_the_match_itself_before_an_equal_one(self) -> None:
+        first, second = Match(0, 2, tags=["a"]), Match(0, 2, tags=["b"])
+        matches = Matches([first, second])
+
+        matches.remove(second)
+        assert len(matches) == 1
+        assert matches[0] is first
+
+        matches.remove(second)
+        assert not matches
+        with pytest.raises(ValueError):  # noqa: PT011
+            matches.remove(second)
+
     def test_max_end_after_a_removal(self) -> None:
         matches = Matches([Match(0, 2), Match(1, 3), Match(4, 6)])
 

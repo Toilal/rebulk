@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from rebulk.test.default_rules_module import (
     RuleAppend0,
     RuleAppend1,
@@ -22,7 +24,7 @@ from rebulk.test.default_rules_module import (
 
 from ..match import Match, Matches
 from ..rebulk import Rebulk
-from ..rules import AppendTags, Rule, Rules
+from ..rules import AppendTags, Consequence, RemoveMatch, RemoveTags, RenameMatch, Rule, Rules
 from . import rules_module as rm
 from .rules_module import Rule0, Rule1, Rule1Disabled, Rule2, Rule3
 
@@ -267,6 +269,91 @@ class TestDefaultRules:
 
         assert len(matches.named("tags")) == 1
         assert matches.named("tags")[0].tags == ["other"]
+
+
+class TestEqualMatches:
+    """
+    Consequences applied to one of two matches that only differ by their tags.
+    """
+
+    @staticmethod
+    def _apply(consequence: Consequence, *indexes: int) -> tuple[list[Match], Matches]:
+        equal = [Match(0, 2, name="equal", tags=["a"]), Match(0, 2, name="equal", tags=["b"])]
+        matches = Matches(equal)
+        consequence.then(matches, [equal[index] for index in indexes], None)
+        return equal, matches
+
+    @pytest.mark.parametrize("indexes", [(1,), (1, 1)])
+    def test_remove(self, indexes: tuple[int, ...]) -> None:
+        equal, matches = self._apply(RemoveMatch(), *indexes)
+
+        assert len(matches) == 1
+        assert matches[0] is equal[0]
+
+    def test_remove_from_a_rule(self) -> None:
+        class RemoveB(Rule):
+            consequence = RemoveMatch
+
+            def when(self, matches: Matches, context: dict[str, Any] | None) -> Any:
+                return matches.tagged("b", index=0)
+
+        rebulk = Rebulk().string("ab", tags=["a"]).string("ab", tags=["b"]).rules(RemoveB)
+
+        assert [match.tags for match in rebulk.matches("ab")] == [["a"]]
+
+    def test_remove_a_match_not_in_the_sequence(self) -> None:
+        matches = Matches([Match(0, 2, tags=["a"]), Match(3, 4)])
+        RemoveMatch().then(matches, [Match(0, 2, tags=["b"])], None)
+
+        assert [match.span for match in matches] == [(3, 4)]
+
+    @pytest.mark.parametrize("indexes", [(1,), (1, 1)])
+    def test_append_tags(self, indexes: tuple[int, ...]) -> None:
+        equal, matches = self._apply(AppendTags(["new"]), *indexes)
+
+        assert len(matches) == 2
+        assert equal[0].tags == ["a"]
+        assert equal[1].tags == ["b", "new"]
+        assert matches.tagged("new", index=0) is equal[1]
+
+    def test_append_tags_to_both(self) -> None:
+        equal, matches = self._apply(AppendTags(["new"]), 0, 1)
+
+        assert len(matches) == 2
+        assert [match.tags for match in equal] == [["a", "new"], ["b", "new"]]
+
+    def test_append_tags_to_a_single_match(self) -> None:
+        equal = [Match(0, 2, tags=["a"]), Match(0, 2, tags=["b"])]
+        matches = Matches(equal)
+        AppendTags(["new"]).then(matches, equal[1], None)
+
+        assert [match.tags for match in matches] == [["a"], ["b", "new"]]
+
+    def test_remove_tags(self) -> None:
+        equal, matches = self._apply(RemoveTags(["a", "b"]), 1)
+
+        assert len(matches) == 2
+        assert [match.tags for match in equal] == [["a"], []]
+
+    def test_remove_tags_from_a_single_match(self) -> None:
+        equal = [Match(0, 2, tags=["a"]), Match(0, 2, tags=["b"])]
+        matches = Matches(equal)
+        RemoveTags(["a", "b"]).then(matches, equal[1], None)
+
+        assert [match.tags for match in matches] == [["a"], []]
+
+    def test_rename(self) -> None:
+        equal, matches = self._apply(RenameMatch("renamed"), 1)
+
+        assert len(matches) == 2
+        assert matches.named("equal", index=0) is equal[0]
+        assert matches.named("renamed", index=0) is equal[1]
+
+    def test_rename_both(self) -> None:
+        equal, matches = self._apply(RenameMatch("renamed"), 0, 1)
+
+        assert len(matches) == 1
+        assert matches[0] is equal[0]
 
 
 def test_rule_module() -> None:
