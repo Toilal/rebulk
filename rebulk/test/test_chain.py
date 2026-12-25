@@ -1116,6 +1116,16 @@ def test_nested_chain_goes_on_from_the_same_position_whatever_the_order_of_its_p
     assert [match.span for match in rebulk.matches("a-b-c")] == expected
 
 
+@pytest.mark.parametrize("patterns", [("a-b-", "a-"), ("a-", "a-b-")])
+def test_nested_chain_goes_on_after_the_furthest_pattern_of_its_last_repetition(patterns: tuple[str, str]) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    outer.chain().regex(*patterns, validator=_trim_dash).repeater("+")
+    outer.string("c")
+
+    assert [match.span for match in rebulk.matches("a-a-b-c")] == [(0, 7)]
+
+
 def _return_new_match(match: Match) -> Match:
     new_match = Match(match.start, match.end, input_string=match.input_string)
     new_match.children = match.children
