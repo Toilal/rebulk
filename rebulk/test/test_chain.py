@@ -1767,6 +1767,24 @@ def test_chain_part_uses_an_overridden_match(pattern_class: type[RePattern]) -> 
     assert (whole.raw_start, whole.raw_end) == (2, 3)
 
 
+class _GroupingPattern(RePattern):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for inner in ("1", "2"):
+            yield from RePattern(inner, post_match_processor=self._kwargs["inner"]).matches(input_string, context)
+
+
+@pytest.mark.parametrize("inner", [None, copy.copy, partial(_moved_match, start=0, end=0)])
+@pytest.mark.parametrize("processor", _PROCESSORS)
+def test_chain_part_counts_the_matches_given_by_other_patterns(
+    processor: str, inner: Callable[[Match], Match] | None
+) -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().regex("")
+    part.pattern = _GroupingPattern("", inner=inner, **_replacing_processor(processor))
+
+    assert [m.raw for m in rebulk.matches("12")] == ["1", "2"]
+
+
 class _OverridingString(StringPattern):
     def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
         for match in super()._match(pattern, input_string, context):

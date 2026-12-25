@@ -372,6 +372,8 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         :return: Process and dispatched matches.
         """
         self._process_match_index(match, match_index)
+        # Another pattern may have given this match, already processed or copied.
+        match._replaced = None
         accepted = self._accept_match(match, match_index)
         if not accepted:
             return
