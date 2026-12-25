@@ -209,9 +209,9 @@ class RenameMatch(Consequence):
             removed = list(removed)
             for match in removed:
                 match.name = self.match_name
-        elif removed:
+        elif removed is not None:
             removed.name = self.match_name
-        if removed:
+        if removed is not None:
             self.append.then(matches, removed, context)
 
 
@@ -231,7 +231,7 @@ class AppendTags(Consequence):
             for match in removed:
                 self._append_tags(match)
             matches.extend(removed)
-        elif removed:
+        elif removed is not None:
             self._append_tags(removed)
             matches.append(removed)
 
@@ -257,7 +257,7 @@ class RemoveTags(Consequence):
             for match in removed:
                 self._remove_tags(match)
             matches.extend(removed)
-        elif removed:
+        elif removed is not None:
             self._remove_tags(removed)
             matches.append(removed)
 
