@@ -211,6 +211,8 @@ class _ChainContent:
     def _drop_steps(self) -> Iterator[tuple[int, int, int | None]]:
         """
         Drop the steps one at a time, from the end of the string, and give the span and the position of what is left.
+
+        It stops at the first part that would have fewer repetitions than its repeater asks for.
         """
         steps = self._steps = self.steps
         self.dropped = 0
@@ -224,6 +226,12 @@ class _ChainContent:
         ]
         for rank, step in enumerate(order):
             step.rank = rank
+        droppable = 0
+        for part_steps in reversed(parts):
+            required = part_steps[0].part.repeater_start
+            droppable += len(part_steps) - required
+            if required:
+                break
         indexes = {id(step): index for index, step in enumerate(steps)}
         left: list[tuple[int, int, int | None] | None] = []
         start, end = len(self._match.input_string or ""), -1
@@ -235,7 +243,7 @@ class _ChainContent:
                 start, end = min(start, built_start), max(end, built_end)
             if step.position is not None and indexes[id(step)] > last[0]:
                 last = indexes[id(step)], step.position
-        for dropped, extent in enumerate(reversed(left), 1):
+        for dropped, extent in enumerate(itertools.islice(reversed(left), droppable), 1):
             if extent is not None:
                 self.dropped = dropped
                 self._given = None
