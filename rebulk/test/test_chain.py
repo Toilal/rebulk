@@ -2732,6 +2732,24 @@ def test_chain_calls_grow_with_its_string_when_its_first_part_is_repeated(
     assert third - second == second - first > 0
 
 
+def test_chain_lowers_the_case_of_its_string_once() -> None:
+    lowered = 0
+
+    class CountingString(str):
+        __slots__ = ()
+
+        def lower(self) -> str:
+            nonlocal lowered
+            lowered += 1
+            return super().lower()
+
+    rebulk = Rebulk()
+    rebulk.chain().string("1", "a", ignore_case=True).string("x")
+
+    assert not rebulk.matches(CountingString("1 " * 50))
+    assert lowered == 1
+
+
 @pytest.mark.parametrize("repeater", ["?", "*"])
 @pytest.mark.parametrize(
     ("input_string", "expected"),
