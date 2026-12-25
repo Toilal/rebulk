@@ -173,7 +173,9 @@ does, so a part without a `repeater` takes one repetition, whatever the number o
 ```
 
 When several of them match at the same position, all their matches are kept, and the chain goes on after the
-one of the last pattern declared, even when its validator refuses it: their order matters.
+one of the last pattern declared, even when its validator refuses it: their order matters. A repetition that
+the validator refuses takes its text too, as in a single regular expression: the other patterns are not
+searched inside it.
 
 ```python
 >>> Rebulk().chain().string('12', '1').string('2x').close().matches("12x")
@@ -183,7 +185,8 @@ one of the last pattern declared, even when its validator refuses it: their orde
 
 ```
 
-A chain nested in another one is a single match: the outer chain goes on after the pattern that ends it, in any order.
+A chain nested in another one is a single match. When several patterns match at the position of its last
+repetition, the outer chain goes on after the one that goes the furthest, whatever their order.
 
 A chain part may stop searching once its repeater is full or a match does not directly
 follow the previous one: do not rely on its `validator` or `formatter` being called for
