@@ -1383,7 +1383,7 @@ def test_chain_part_post_processor_gets_every_match() -> None:
 @pytest.mark.parametrize(
     ("processor", "expected"),
     [
-        ("pre_match_processor", [("a12b", ["1"])]),
+        ("pre_match_processor", [("a1", ["1"])]),
         ("post_match_processor", [("a12", ["1", "2"])]),
     ],
 )
@@ -1396,6 +1396,30 @@ def test_chain_part_match_processor_returns_a_new_match(processor: str, expected
     rebulk.chain().string("a").regex(r"\d", **options).string("b").repeater("?")
 
     assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a12b")] == expected
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("repeater", "expected"),
+    [("+", ["123", "45", "6"]), (2, ["12", "45"]), ("{3,}", ["123"])],
+)
+def test_repeated_chain_part_pre_match_processor_returns_a_new_match(
+    repeater: int | str, expected: list[str], nested: bool
+) -> None:
+    def replace(match: Match) -> Match:
+        return Match(match.start, match.end, name="digit", input_string=match.input_string)
+
+    rebulk = Rebulk()
+    chain = rebulk.chain()
+    if nested:
+        chain.chain(pre_match_processor=replace).regex(r"\d")
+        chain._chain.parts[0].repeater(repeater)
+    else:
+        chain.regex(r"\d", pre_match_processor=replace).repeater(repeater)
+
+    matches = rebulk.matches("123 45 6")
+    assert [m.raw for m in matches] == expected
+    assert [[c.value for c in m.children.named("digit")] for m in matches] == [list(raw) for raw in expected]
 
 
 def test_chain_part_repeats_from_its_first_match() -> None:

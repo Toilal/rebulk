@@ -366,6 +366,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         :param match_index:
         :return: Process and dispatched matches.
         """
+        self._process_match_index(match, match_index)
         accepted = self._accept_match(match, match_index)
         if not accepted:
             return
