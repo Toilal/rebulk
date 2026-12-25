@@ -1153,7 +1153,8 @@ return a single element. The main methods are:</p>
 <p><code>to_dict(details=False, first_value=False, enforce_list=False)</code> returns an ordered dict
 keyed by <code>Match.name</code>. With <code>first_value=True</code>, distinct values for the same name are
 wrapped into a list; with <code>enforce_list=True</code>, every value is wrapped into a list for a
-predictable, typed shape; with <code>details=True</code>, values are the full <code>Match</code> objects.</p>
+predictable, typed shape; with <code>details=True</code>, values are the full <code>Match</code> objects.
+A list value is copied: changing the result leaves the matches and their patterns as they are.</p>
 <h2 id="typed-retrieval">Typed retrieval<a class="headerlink" href="#typed-retrieval" title="Permanent link">&para;</a></h2>
 <p>By default <code>Match.value</code> is dynamically typed (<code>Any</code>). For type-safe access, declare a
 <code>Key</code> binding a match name to its value type and pass it to a builder method with <code>key=</code>.
