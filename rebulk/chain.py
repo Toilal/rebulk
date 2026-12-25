@@ -598,8 +598,7 @@ class ChainPart(BasePattern):
         """
         Check if matches of this part depend on the ones the chain drops.
 
-        A post processor is given all of them, a match processor may return a match that lost its index, and
-        indexes start again for each pattern.
+        The processors are given all of them, and indexes start again for each pattern.
         """
         pattern = self.pattern
         return bool(
