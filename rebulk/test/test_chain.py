@@ -1527,6 +1527,35 @@ def test_nested_chain_with_an_overridden_match_goes_on_from_the_end_of_its_short
     )
 
 
+class _CopyingChain(Chain):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        return map(copy.copy, super()._match(pattern, input_string, context))
+
+
+def test_chain_shortened_copy_is_the_parent_of_its_children() -> None:
+    chain = _CopyingChain(validator=lambda match: len(match) == 1)
+    chain.parts = Rebulk().chain().regex(r"\d").repeater("+")._chain.parts
+
+    match = chain.matches("12")[0]
+    assert match.span == (0, 1)
+    assert match.children[0].parent is match
+
+
+class _DelegatingChain(Chain):
+    def _match(self, pattern: Any, input_string: str, context: dict[str, Any] | None = None) -> Iterator[Match]:
+        for part in self.parts:
+            yield from part.pattern.matches(input_string, context)
+
+
+def test_chain_shortens_again_a_match_already_shortened() -> None:
+    nested: Any = Rebulk().chain()
+    nested.chain(validator=lambda match: len(match) <= 2).regex(r"\d").repeater("+")
+    chain = _DelegatingChain(validator=lambda match: len(match) != 2)
+    chain.parts = nested._chain.parts
+
+    assert [match.span for match in chain.matches("12345")] == [(0, 1), (2, 3), (4, 5)]
+
+
 def test_nested_chain_uses_an_overridden_match() -> None:
     nested = _OverridingChain(name="part")
     nested.parts = Rebulk().chain().regex(r"\d", name="digit").regex("x")._chain.parts
