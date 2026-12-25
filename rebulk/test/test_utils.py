@@ -70,6 +70,18 @@ def test_find_all_ignore_case_dotted_i(
     assert list(find_all(string, sub, start, end, ignore_case=True)) == expected
 
 
+def test_find_all_ignore_case_in_a_string_without_hash() -> None:
+    class ComparedString(str):
+        __slots__ = ()
+        __hash__ = None  # type: ignore[assignment]
+
+        def __eq__(self, other: object) -> bool:
+            return True
+
+    assert list(find_all(ComparedString("xA"), "a", ignore_case=True)) == [1]
+    assert list(find_all(ComparedString("Ax"), "a", ignore_case=True)) == [0]
+
+
 @pytest.mark.parametrize(("sub", "expected"), [("İ", [0]), ("i", [2]), ("I", [4])])
 def test_find_all_dotted_i_with_case(sub: str, expected: list[int]) -> None:
     assert list(find_all("İ i I", sub)) == expected

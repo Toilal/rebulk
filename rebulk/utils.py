@@ -6,7 +6,6 @@ Various utilities functions
 from __future__ import annotations
 
 from collections.abc import Container, Iterable, Iterator, MutableSet
-from functools import lru_cache
 from types import GeneratorType
 from typing import Any, TypeVar
 
@@ -26,8 +25,18 @@ def _lower(string: str) -> str:
     return lowered
 
 
-# A chain searches the same string at each of its attempts.
-_lower_input = lru_cache(maxsize=1)(_lower)
+_last_lowered = ("", "")
+
+
+def _lower_input(string: str) -> str:
+    """
+    Lowercase a searched string, once for searches in a row: a chain searches the same one at each of its attempts.
+    """
+    global _last_lowered
+    last = _last_lowered
+    if last[0] is not string:
+        last = _last_lowered = string, _lower(string)
+    return last[1]
 
 
 def find_all(
