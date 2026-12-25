@@ -104,25 +104,33 @@ class MatchesDict(OrderedDict[str | None, _V]):
 class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     """
     A custom list[Match] that automatically maintains name, tag, start and end lookup structures.
+
+    They are built at the first lookup and follow the matches added, replaced and removed. A match changed after a
+    lookup is still found under its former position, name and tags, until a match is removed or replaced.
     """
 
     _base = list
     _base_add = _base.append
-    _base_remove = _base.remove
     _base_extend = _base.extend
 
     def __init__(self, matches: Iterable[Match] | None = None, input_string: str | None = None) -> None:
         self.input_string = input_string
         self.declared_keys: dict[str, Key[Any]] = {}
-        self._max_end = 0
         self._delegate: list[Match] = []
+        self._drop_lookups()
+        if matches:
+            self.extend(matches)
+
+    def _drop_lookups(self) -> None:
+        """
+        Drop the lookup structures, built again at the next lookup, and compute the maximum end of the matches.
+        """
         self.__name_dict: dict[str | None, list[Match]] | None = None
         self.__tag_dict: dict[str, list[Match]] | None = None
         self.__start_dict: dict[int, list[Match]] | None = None
         self.__end_dict: dict[int, list[Match]] | None = None
         self.__index_dict: dict[int, list[Match]] | None = None
-        if matches:
-            self.extend(matches)
+        self._max_end = max((match.end for match in self._delegate), default=0)
 
     @property
     def _name_dict(self) -> dict[str | None, list[Match]]:
@@ -190,27 +198,6 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             for index in range(*match.span):
                 _BaseMatches._base_add(self._index_dict[index], match)
         self._max_end = max(self._max_end, match.end)
-
-    def _remove_match(self, match: Match) -> None:
-        """
-        Remove a match
-        :param match:
-        :type match: Match
-        """
-        if self.__name_dict is not None and match.name:
-            _BaseMatches._base_remove(self._name_dict[match.name], match)
-        if self.__tag_dict is not None:
-            for tag in match.tags:
-                _BaseMatches._base_remove(self._tag_dict[tag], match)
-        if self.__start_dict is not None:
-            _BaseMatches._base_remove(self._start_dict[match.start], match)
-        if self.__end_dict is not None:
-            _BaseMatches._base_remove(self._end_dict[match.end], match)
-        if self.__index_dict is not None:
-            for index in range(*match.span):
-                _BaseMatches._base_remove(self._index_dict[index], match)
-        if match.end >= self._max_end and not self._end_dict[match.end]:
-            self._max_end = max(self._end_dict.keys())
 
     @overload
     def previous(self, match: Match, predicate: int) -> Match | None: ...
@@ -968,22 +955,19 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     def __setitem__(self, index: slice, match: Iterable[Match]) -> None: ...
 
     def __setitem__(self, index: int | slice, match: Match | Iterable[Match]) -> None:
-        self._delegate[index] = match  # type: ignore[index,assignment]
         if isinstance(index, slice):
-            for match_item in match:  # type: ignore[union-attr]
-                self._add_match(match_item)
-            return
-        self._add_match(match)  # type: ignore[arg-type]
+            added = list(cast("Iterable[Match]", match))
+            self._delegate[index] = added
+        else:
+            added = [cast("Match", match)]
+            self._delegate[index] = added[0]
+        self._drop_lookups()
+        for match_item in added:
+            self._add_match(match_item)
 
     def __delitem__(self, index: int | slice) -> None:
-        match = self._delegate[index]
         del self._delegate[index]
-        if isinstance(match, list):
-            # if index is a slice, we has a match list
-            for match_item in match:
-                self._remove_match(match_item)
-        else:
-            self._remove_match(match)
+        self._drop_lookups()
 
     def __repr__(self) -> str:
         return self._delegate.__repr__()
