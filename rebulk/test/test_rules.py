@@ -290,6 +290,34 @@ class TestDefaultRules:
         assert not matches.tagged("twice")
         assert len(matches.tagged("other")) == 1
 
+    @pytest.mark.parametrize("alone", [True, False])
+    @pytest.mark.parametrize(
+        ("consequence", "name", "tags"),
+        [
+            (AppendTags(["new"]), "empty", ["old", "new"]),
+            (RemoveTags(["old"]), "empty", []),
+            (RenameMatch("renamed"), "renamed", ["old"]),
+        ],
+    )
+    def test_change_an_empty_match(self, consequence: Consequence, name: str, tags: list[str], alone: bool) -> None:
+        match = Match(3, 3, name="empty", tags=["old"])
+        matches = Matches([match])
+        consequence.then(matches, match if alone else [match], None)
+
+        assert len(matches) == 1
+        assert matches.named(name, index=0) is match
+        assert match.tags == tags
+        assert all(matches.tagged(tag, index=0) is match for tag in tags)
+
+    @pytest.mark.parametrize("consequence", [AppendTags(["new"]), RemoveTags(["old"]), RenameMatch("renamed")])
+    def test_change_a_match_not_in_the_sequence(self, consequence: Consequence) -> None:
+        match = Match(3, 3, name="empty", tags=["old"])
+        matches = Matches([Match(0, 2)])
+        consequence.then(matches, match, None)
+
+        assert [held.span for held in matches] == [(0, 2)]
+        assert (match.name, match.tags) == ("empty", ["old"])
+
 
 class TestEqualMatches:
     """
