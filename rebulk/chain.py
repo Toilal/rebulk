@@ -595,7 +595,10 @@ class ChainPart(BasePattern):
                 input_string, start if searched_from is None else searched_from, context
             )
         else:
-            if found is None:
+            if found is None and _is_searched_as_chain(self.pattern) and not self._is_chain_start:
+                leading = _LeadingParts(input_string, context)
+                found = self.pattern._attempts_from(input_string, start, context, leading, contiguous=True)
+            elif found is None:
                 found = self.pattern._match_from(self.pattern.patterns[0], input_string, start, context)
             matches, raw_matches = self._leading_matches(found, input_string, start)
 
