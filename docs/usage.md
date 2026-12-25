@@ -328,7 +328,10 @@ return a single element. The main methods are:
 : Matches within a range, sorted from start to end.
 
 `holes(start=0, end=None, ...)`
-: A *hole* match for each range where nothing matched.
+: A *hole* match for each range where nothing matched. With `seps`, a string of separator
+  characters, a separator closes the open hole and is left out of it. Met while no hole is open,
+  right after a match for instance, it opens a hole that begins with it: `-` cuts `a--b` into `a`
+  and `-b`.
 
 `conflicting(match, ...)`
 : Matches conflicting with the given match.
@@ -344,6 +347,13 @@ return a single element. The main methods are:
 
 `markers`
 : A specialised `Matches` sequence holding only marker matches.
+
+```python
+>>> matches = Rebulk().string("x264").matches("a--b x264-c")
+>>> [hole.value for hole in matches.holes(seps="-")]
+['a', '-b ', '-c']
+
+```
 
 Lookups follow the matches added, replaced and removed. A match whose position, name or tags
 change after a lookup is still found by that lookup under its former values, until a match is
