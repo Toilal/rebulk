@@ -676,10 +676,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
 
         for i in range(*match.span):
             for at_match in self.at_index(i):
-                if at_match not in ret:
+                if at_match != match and at_match not in ret:
                     ret.append(at_match)
-
-        ret.remove(match)
 
         return filter_index(ret, predicate, index)
 

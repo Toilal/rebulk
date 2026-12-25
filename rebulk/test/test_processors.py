@@ -1,10 +1,13 @@
 #!/usr/bin/env python
 from __future__ import annotations
 
-from ..match import Matches
+from typing import Any
+
+from ..match import Match, Matches
 from ..pattern import RePattern, StringPattern
 from ..processors import ConflictSolver
-from ..rules import execute_rule
+from ..rebulk import Rebulk
+from ..rules import Rule, execute_rule
 
 
 def test_conflict_1() -> None:
@@ -202,6 +205,21 @@ def test_conflict_solver_7() -> None:
     execute_rule(ConflictSolver(), matches, None)
     assert len(matches) == 1
     assert matches[0].value == "102"
+
+
+def test_conflict_solver_after_a_rule_moves_a_match() -> None:
+    class Move(Rule):
+        priority = 10000
+
+        def when(self, matches: Matches, context: dict[str, Any] | None) -> Match | None:
+            return matches.at_index(0, index=0)
+
+        def then(self, matches: Matches, when_response: Match, context: dict[str, Any] | None) -> None:
+            when_response.start, when_response.end = 4, 6
+
+    matches = Rebulk().string("ab").rules(Move).matches("ab cdef")
+
+    assert [match.span for match in matches] == [(4, 6)]
 
 
 def test_unresolved() -> None:

@@ -413,6 +413,28 @@ class TestMatchesClass:
         assert [hole.span for hole in matches.holes()] == [(1, 4)]
         assert matches.max_end == 6
 
+    def test_conflicting_of_a_match_moved_after_a_lookup(self) -> None:
+        moved, other = Match(0, 2), Match(3, 5)
+        matches = Matches([moved, other])
+        assert matches.at_index(0) == [moved]
+
+        moved.start, moved.end = 4, 6
+
+        assert matches.conflicting(moved) == [other]
+
+    def test_conflicting_of_a_match_that_is_not_in_the_matches(self) -> None:
+        before, across, after = Match(0, 2), Match(1, 4), Match(6, 8)
+        matches = Matches([before, across, after])
+
+        assert matches.conflicting(Match(1, 3)) == [before, across]
+        assert matches.conflicting(Match(4, 6)) == []
+
+    def test_conflicting_leaves_out_equal_matches(self) -> None:
+        match, equal, other = Match(0, 2), Match(0, 2), Match(1, 3)
+        matches = Matches([match, equal, other])
+
+        assert matches.conflicting(match) == [other]
+
     def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
         read = 0
 
