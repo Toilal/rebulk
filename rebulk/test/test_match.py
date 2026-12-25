@@ -309,6 +309,33 @@ class TestMatchesClass:
         with pytest.raises(AssertionError):
             Markers([Match(0, 1)], "abc")
 
+    @pytest.mark.parametrize("looked_up", [True, False])
+    @pytest.mark.parametrize("marker", [True, False])
+    @pytest.mark.parametrize(
+        "add",
+        [
+            lambda matches, refused, accepted: matches.append(refused),
+            lambda matches, refused, accepted: matches.insert(0, refused),
+            lambda matches, refused, accepted: matches.__setitem__(0, refused),
+            lambda matches, refused, accepted: matches.__setitem__(slice(0, 1), [accepted, refused]),
+        ],
+        ids=["append", "insert", "index", "slice"],
+    )
+    def test_refused_match(
+        self, add: Callable[[Matches | Markers, Match, Match], None], marker: bool, looked_up: bool
+    ) -> None:
+        first, second = Match(0, 2, marker=marker), Match(2, 4, marker=marker)
+        accepted, refused = Match(4, 6, marker=marker), Match(6, 8, marker=not marker)
+        matches = Markers([first, second]) if marker else Matches([first, second])
+        if looked_up:
+            assert matches.at_index(0) == [first]
+
+        with pytest.raises(AssertionError, match="should not be added"):
+            add(matches, refused, accepted)
+
+        assert list(matches) == [first, second]
+        assert [matches.at_index(index) for index in (0, 2, 4, 6)] == [[first], [second], [], []]
+
     def test_remove_slices(self) -> None:
         matches = Matches()
         matches.append(self.match1)

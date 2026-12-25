@@ -189,6 +189,11 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
 
         return self.__index_dict
 
+    def _check_match(self, match: Match) -> None:
+        """
+        Assert that the sequence accepts the match
+        """
+
     def _add_match(self, match: Match) -> None:
         """
         Add a match
@@ -974,11 +979,12 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     def __setitem__(self, index: slice, match: Iterable[Match]) -> None: ...
 
     def __setitem__(self, index: int | slice, match: Match | Iterable[Match]) -> None:
+        added = list(cast("Iterable[Match]", match)) if isinstance(index, slice) else [cast("Match", match)]
+        for match_item in added:
+            self._check_match(match_item)
         if isinstance(index, slice):
-            added = list(cast("Iterable[Match]", match))
             self._delegate[index] = added
         else:
-            added = [cast("Match", match)]
             self._delegate[index] = added[0]
         self._drop_lookups()
         for match_item in added:
@@ -992,6 +998,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         return self._delegate.__repr__()
 
     def insert(self, index: int, value: Match) -> None:
+        self._check_match(value)
         if index < len(self._delegate):
             self._drop_lookups()
         self._delegate.insert(index, value)
@@ -1017,9 +1024,8 @@ class Matches(_BaseMatches):
         self.markers = Markers(input_string=input_string)
         super().__init__(matches=matches, input_string=input_string)
 
-    def _add_match(self, match: Match) -> None:
+    def _check_match(self, match: Match) -> None:
         assert not match.marker, "A marker match should not be added to <Matches> object"
-        super()._add_match(match)
 
 
 class Markers(_BaseMatches):
@@ -1030,9 +1036,8 @@ class Markers(_BaseMatches):
     def __init__(self, matches: Iterable[Match] | None = None, input_string: str | None = None) -> None:
         super().__init__(matches=matches, input_string=input_string)
 
-    def _add_match(self, match: Match) -> None:
+    def _check_match(self, match: Match) -> None:
         assert match.marker, "A non-marker match should not be added to <Markers> object"
-        super()._add_match(match)
 
 
 class Match:
