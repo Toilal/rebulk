@@ -478,6 +478,15 @@ class TestMatchesClass:
         assert [hole.span for hole in matches.holes()] == [(1, 4)]
         assert matches.max_end == 6
 
+    def test_changing_the_result_of_at_index_leaves_the_matches_unchanged(self) -> None:
+        match = Match(3, 5)
+        matches = Matches([match], "abcdefg")
+
+        matches.at_index(3).clear()
+
+        assert matches.at_index(3) == [match]
+        assert [hole.span for hole in matches.holes()] == [(0, 3), (5, 7)]
+
     def test_conflicting_of_a_match_moved_after_a_lookup(self) -> None:
         moved, other = Match(0, 2), Match(3, 5)
         matches = Matches([moved, other])
