@@ -31,6 +31,8 @@ from .loose import ensure_list, filter_index
 from .utils import is_iterable
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from .chain import _ChainContent
     from .debug import Frame
 
@@ -831,7 +833,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     def __getitem__(self, index: int) -> Match: ...
 
     @overload
-    def __getitem__(self, index: slice) -> Matches: ...
+    def __getitem__(self, index: slice) -> Self: ...
 
     @overload
     def __getitem__(self, index: Key[T]) -> T | None: ...
@@ -842,7 +844,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             return named[0].value if named else None
         ret = self._delegate[index]
         if isinstance(ret, list):
-            return Matches(ret)
+            matches = type(self)(input_string=self.input_string)
+            matches.declared_keys = dict(self.declared_keys)
+            matches.extend(ret)
+            return matches
         return ret
 
     def all(self, key: Key[T]) -> list[T]:

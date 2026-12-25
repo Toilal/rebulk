@@ -175,6 +175,18 @@ def test_to_model_declared_key_optional_element_checked() -> None:
         matches.to(Bad)
 
 
+def test_to_model_checks_declared_keys_on_a_slice() -> None:
+    @dataclass
+    class Wrong:
+        year: str = "n/a"
+
+    year = Key("year", int)
+    matches = Rebulk().declare_keys(year).regex(r"\d{4}", name="year").matches("1984")
+
+    with pytest.raises(TypeError, match="year"):
+        matches[:].to(Wrong)
+
+
 def test_to_model_declared_key_subclass_is_compatible() -> None:
     @dataclass
     class Release:
