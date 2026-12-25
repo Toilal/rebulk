@@ -355,11 +355,13 @@ these children out sets their `parent` itself.
 >>> def copy_parents(matches, pattern):
 ...     return [copy.copy(match) for match in matches if not match.parent]
 >>> def copy_and_link_parents(matches, pattern):
-...     copies = copy_parents(matches, pattern)
-...     for match in copies:
-...         for child in match.children:
-...             child.parent = match
-...     return copies
+...     for match in matches:
+...         if not match.parent:
+...             copied = copy.copy(match)
+...             for child in copied.children:
+...                 if child.parent is match:
+...                     child.parent = copied
+...             yield copied
 >>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_parents).matches("12")
 >>> [child.parent is match for child in match.children]
 [False, False]
@@ -369,8 +371,10 @@ these children out sets their `parent` itself.
 
 ```
 
-A processor that copies the children too sets the `parent` of their copies, and puts these copies in the
-`children` of the copy of their parent.
+The `children` of a chain also hold those of its nested chains, whose parent is the match of the nested chain.
+
+A processor that copies the children too sets, on each copy, `parent` to the copy of its parent, and `children`
+to a `Matches` of the copies of its children.
 
 ### Defaults
 
