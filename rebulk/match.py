@@ -734,7 +734,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             predicate, index = None, predicate if index is None else index
 
         merged = self.at_index(span[0], predicate)
-        for marker in self.at_index(span[1] - 1, predicate):
+        for marker in self.at_index(max(span[0], span[1] - 1), predicate):
             if marker not in merged:
                 merged.append(marker)
 
