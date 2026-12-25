@@ -1033,9 +1033,9 @@ searched inside it.</p>
 <p>A chain nested in another one is a single match. When several patterns match at the position of its last
 repetition, the outer chain goes on after the one that goes the furthest, whatever their order.</p>
 <p>A chain part may stop searching once its repeater is full or a match does not directly
-follow the previous one: do not rely on its <code>validator</code> or <code>formatter</code> being called for
-every match in the string. A part with several patterns, a <code>pre_match_processor</code>, a
-<code>post_match_processor</code> or a <code>post_processor</code> always searches the whole rest of the string.</p>
+follow the previous one: do not rely on its <code>validator</code>, <code>formatter</code>, <code>pre_match_processor</code> or
+<code>post_match_processor</code> being called for every match in the string. Only a part with a
+<code>post_processor</code> always searches the whole rest of the string.</p>
 <p>A chain that starts with optional parts (<code>?</code>, <code>*</code>, <code>{,m}</code>) is found with or without them: it starts
 where the first of these parts, or of the required part that follows them, is found. Only the ones
 found where they are expected are validated and processed. The function of a functional part may be

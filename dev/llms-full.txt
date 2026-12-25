@@ -287,9 +287,9 @@ A chain nested in another one is a single match. When several patterns match at 
 repetition, the outer chain goes on after the one that goes the furthest, whatever their order.
 
 A chain part may stop searching once its repeater is full or a match does not directly
-follow the previous one: do not rely on its `validator` or `formatter` being called for
-every match in the string. A part with several patterns, a `pre_match_processor`, a
-`post_match_processor` or a `post_processor` always searches the whole rest of the string.
+follow the previous one: do not rely on its `validator`, `formatter`, `pre_match_processor` or
+`post_match_processor` being called for every match in the string. Only a part with a
+`post_processor` always searches the whole rest of the string.
 
 A chain that starts with optional parts (`?`, `*`, `{,m}`) is found with or without them: it starts
 where the first of these parts, or of the required part that follows them, is found. Only the ones
