@@ -1245,8 +1245,10 @@ for the matching group name (a pattern-level <code>formatter</code> still overri
 </span></code></pre></div>
 <h3 id="projecting-onto-a-dataclass-or-typeddict">Projecting onto a dataclass or TypedDict<a class="headerlink" href="#projecting-onto-a-dataclass-or-typeddict" title="Permanent link">&para;</a></h3>
 <p><code>Matches.to(...)</code> projects matches onto a typed target. Each field is filled from matches
-sharing its name: a <code>list[...]</code> field collects all values, any other field takes the
-first, and unmatched fields fall back to their default.</p>
+sharing its name: a list field (including a bare or optional list) collects all values
+in match order. Other fields take the first value. Unmatched dataclass fields use their
+defaults or default factories when present; list fields without defaults receive an
+empty list. Fields declared with <code>init=False</code> are left to the dataclass itself.</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="o">&gt;&gt;&gt;</span> <span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">field</span>
 </span><span id="__span-24-2"><a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="o">&gt;&gt;&gt;</span> <span class="nd">@dataclass</span>
 </span><span id="__span-24-3"><a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="o">...</span> <span class="k">class</span><span class="w"> </span><span class="nc">Movie</span><span class="p">:</span>
@@ -1260,8 +1262,9 @@ first, and unmatched fields fall back to their default.</p>
 </span><span id="__span-24-11"><a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a><span class="o">&gt;&gt;&gt;</span> <span class="n">matches</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">Movie</span><span class="p">)</span>
 </span><span id="__span-24-12"><a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a><span class="n">Movie</span><span class="p">(</span><span class="n">year</span><span class="o">=</span><span class="mi">2008</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s1">&#39;Big Buck Bunny&#39;</span><span class="p">,</span> <span class="n">tags</span><span class="o">=</span><span class="p">[</span><span class="s1">&#39;HD&#39;</span><span class="p">,</span> <span class="s1">&#39;BluRay&#39;</span><span class="p">])</span>
 </span></code></pre></div>
-<p><code>to</code> also accepts a <code>TypedDict</code> (unmatched keys are omitted), a primitive type (returns
-the first value), or a <code>list[...]</code> of a scalar type (returns all values). A <code>list</code> of a
+<p><code>to</code> also accepts a <code>TypedDict</code> (unmatched list fields receive an empty list and other
+unmatched keys are omitted), a primitive type (returns the first value), or a
+<code>list[...]</code> of a scalar type (returns all values). A <code>list</code> of a
 dataclass or <code>TypedDict</code> is rejected, as a flat match sequence has no record grouping.</p>
 <h3 id="verifying-declared-keys">Verifying declared keys<a class="headerlink" href="#verifying-declared-keys" title="Permanent link">&para;</a></h3>
 <p>Keys declared with <code>declare_keys</code> are carried on the resulting <code>Matches</code> (as
