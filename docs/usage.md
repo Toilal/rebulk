@@ -147,9 +147,9 @@ Chain patterns are ordered compositions of string, functional and regex patterns
 
 ```
 
-Unlike a regex quantifier, a repeated or optional part never gives back the text it took: when the next
-part needs this text, the chain is not found there. Write the repeated part so that it does not match
-this text, or put both parts in one regular expression, which backtracks.
+A part never gives back the text it took, with its `repeater` or with a quantifier of its own regular
+expression: when the next part needs this text, the chain is not found there. Write the part so that it
+does not match this text, or put both parts in one regular expression, which backtracks.
 
 ```python
 >>> Rebulk().chain().regex(r'\d').repeater('+').regex(r'\dx').close().matches("12x")
