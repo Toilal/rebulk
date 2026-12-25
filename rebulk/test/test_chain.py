@@ -1369,6 +1369,61 @@ def test_chain_shortens_its_match_without_reading_its_children() -> None:
     assert _count_shortening_work(40, 1) == (40 * 41 / 2, 40 * 2)
 
 
+def _count_copied_matches(length: int, **kwargs: Any) -> int:
+    copied = 0
+
+    class CountingList(list[Match]):
+        def __iter__(self) -> Iterator[Match]:
+            nonlocal copied
+            copied += len(self)
+            return super().__iter__()
+
+        def __add__(self, other: Any) -> Any:
+            nonlocal copied
+            copied += len(self) + len(other)
+            return super().__add__(other)
+
+    class CountingChain(Chain):
+        def _to_next_chain_part(self, *args: Any) -> int:
+            arguments = list(args)
+            current_chain_matches = arguments[-2]
+            arguments[-2] = counting = CountingList(current_chain_matches)
+            offset = super()._to_next_chain_part(*arguments)
+            current_chain_matches[:] = list.copy(counting)
+            return offset
+
+    chain = CountingChain(**kwargs)
+    chain.parts = Rebulk().chain().regex(r"\d").repeater("+")._chain.parts
+    (match,) = chain.matches("1" * length)
+    assert len(match.children) == length
+    return copied
+
+
+def test_repeated_chain_part_copies_its_matches_in_proportion_to_its_repetitions() -> None:
+    assert _count_copied_matches(200) <= 2 * _count_copied_matches(100)
+    assert _count_copied_matches(100, chain_breaker=lambda matches: False) == 100 * 101 / 2
+
+
+def test_chain_breaker_is_given_the_matches_of_each_repetition() -> None:
+    given: list[Matches] = []
+
+    def chain_breaker(matches: Matches) -> bool:
+        given.append(matches)
+        return matches[-1].raw == "3"
+
+    rebulk = Rebulk()
+    rebulk.chain(chain_breaker=chain_breaker).string("a").regex(r"\d").repeater("+")
+
+    assert [match.span for match in rebulk.matches("a1234")] == [(0, 5)]
+    assert [[match.raw for match in matches] for matches in given] == [
+        ["a"],
+        ["a", "1"],
+        ["a", "1", "2"],
+        ["a", "1", "2", "3"],
+        ["a", "1", "2", "4"],
+    ]
+
+
 def _count_chain_calls(length: int, nested: bool) -> tuple[int, int, int]:
     formatted = 0
     validated = 0
