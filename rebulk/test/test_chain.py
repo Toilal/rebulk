@@ -1538,6 +1538,17 @@ def test_chain_drops_a_moved_match_with_its_own_repetition(
     assert [m.raw for m in rebulk.matches(input_string)] == expected
 
 
+def test_chain_part_post_processor_may_be_a_generator() -> None:
+    def generate(matches: list[Match], pattern: Any) -> Iterator[Match]:
+        yield from matches
+
+    rebulk = Rebulk()
+    rebulk.chain().string("a").regex(r"\d", post_processor=generate).repeater("?")
+
+    assert [m.raw for m in rebulk.matches("ab")] == ["a"]
+    assert [m.raw for m in rebulk.matches("a1")] == ["a1"]
+
+
 def test_chain_part_post_processor_copies_the_new_matches_of_a_match_processor() -> None:
     def copy_all(matches: list[Match], pattern: Any) -> list[Match]:
         return [copy.copy(match) for match in matches]
