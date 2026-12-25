@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from ..formatters import formatters
-from ..match import Match, Matches
+from ..match import Markers, Match, Matches
 from ..pattern import RePattern, StringPattern
 from ..rebulk import Rebulk
 
@@ -234,6 +234,16 @@ class TestMatchesClass:
         assert len(slice_matches) == 2
         assert slice_matches[0] == self.match2
         assert slice_matches[1] == self.match3
+
+    def test_get_slices_of_markers(self) -> None:
+        markers = Matches().markers
+        first, second, third = (Match(start, start + 1, marker=True) for start in range(3))
+        markers.extend([first, second, third])
+
+        slice_markers = markers[1:]
+
+        assert isinstance(slice_markers, Markers)
+        assert list(slice_markers) == [second, third]
 
     def test_remove_slices(self) -> None:
         matches = Matches()
@@ -657,6 +667,13 @@ class TestMaches:
         assert not matches.holes(6)
         assert not matches.holes(6, seps=" ")
         assert [hole.span for hole in matches.holes(4, seps=" ")] == [(4, 5)]
+
+    def test_holes_of_a_slice(self) -> None:
+        input_string = "ab cd ef"
+        matches = Matches([Match(0, 2), Match(3, 5)], input_string)
+
+        assert [hole.value for hole in matches[1:].holes()] == ["ab ", " ef"]
+        assert [hole.value for hole in matches[1:].holes(seps=" ")] == ["ab", " ef"]
 
 
 class TestNamedMultiple:
