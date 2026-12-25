@@ -2914,6 +2914,51 @@ def test_nested_chain_function_is_given_the_text_after_the_previous_part() -> No
     assert [m.span for m in rebulk.matches("--aa")] == [(1, 4)]
 
 
+@pytest.mark.parametrize("processor", ["pre_match_processor", "post_match_processor"])
+@pytest.mark.parametrize("optional", [False, True])
+@pytest.mark.parametrize(
+    ("repeater", "input_string", "expected"),
+    [
+        ("1", "-a1", [(0, 3)]),
+        ("1", "-aa1", [(0, 4)]),
+        ("+", "-a1aa1", [(0, 6)]),
+        ("+", "-a1aaa1", [(0, 3)]),
+        ("1", "-aaa1", []),
+    ],
+)
+def test_nested_chain_match_is_moved_back_by_its_processor_after_the_previous_part(
+    processor: str, optional: bool, repeater: str, input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    def move_back(match: Match) -> Match:
+        if match.start > 1:
+            match.start -= 1
+        return match
+
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain()
+    if optional:
+        outer.string("z").repeater("?")
+    outer.string("-")
+    outer.chain(**{processor: move_back}).string("a").string("1")
+    outer._chain.parts[-1].repeater(repeater)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.parametrize("processor", ["pre_match_processor", "post_match_processor", None])
+def test_optional_nested_chain_function_is_given_the_text_after_the_previous_part(processor: str | None) -> None:
+    def function(string: str) -> tuple[int, int] | None:
+        return (string.index("a"), len(string) - (not string.startswith("a"))) if "a" in string else None
+
+    options: dict[str, Any] = {processor: lambda match: match} if processor else {}
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain()
+    outer.string("z").repeater("?")
+    outer.chain(**options).functional(function).repeater("?")
+
+    assert [m.span for m in rebulk.matches("--aa")] == ([(2, 4)] if processor else [(2, 3), (3, 4)])
+
+
 @pytest.mark.parametrize("repeater", ["?", "*"])
 @pytest.mark.parametrize(
     ("input_string", "expected"),

@@ -124,16 +124,14 @@ class _LeadingParts:
         is_found = self._part_positions(part, position)[:1] == [position]
         if is_found and _is_searched_as_chain(pattern):
             found = pattern._attempts_from(self._input_string, position, self._context, self, contiguous=True)
-            is_found = not pattern.post_processor or next(found, None) is not None
+            is_found = not part._has_processor or next(found, None) is not None
         elif is_found:
             searched_from = self._found[part][0] if _depends_on_start(pattern) else position
-            # The processors of a function are given its matches in the order it returns them.
-            in_any_order = _depends_on_start(pattern) and (pattern.pre_match_processor or pattern.post_match_processor)
-            found = None if in_any_order else self._search(pattern, pattern.patterns[0], searched_from)
+            found = self._search(pattern, pattern.patterns[0], searched_from)
         if not is_found:
             return [], []
         matches, raw_matches = part._matches_from(
-            self._input_string, position, self._context, self, found, searched_from
+            self._input_string, position, self._context, self, None if part._has_processor else found, searched_from
         )
         part._validate_repeater(raw_matches)
         return matches, raw_matches
@@ -631,9 +629,9 @@ class ChainPart(BasePattern):
         if len(pattern.patterns) > 1:
             repetitions = self._repetitions(input_string, searched_from, context, leading)
         else:
-            if found is None or pattern.post_processor:
+            if found is None:
                 if _is_searched_as_chain(pattern):
-                    contiguous = not (self._is_chain_start or pattern.post_processor)
+                    contiguous = not (self._is_chain_start or self._has_processor)
                     found = pattern._attempts_from(input_string, start, context, leading.for_nested_chain(), contiguous)
                 else:
                     found = pattern._match_from(pattern.patterns[0], input_string, searched_from, context)
@@ -657,6 +655,14 @@ class ChainPart(BasePattern):
         raw_matches = self._truncate_repeater(raw_matches, start, emptied, spans)
 
         return matches, raw_matches
+
+    @property
+    def _has_processor(self) -> bool:
+        """
+        Check if a processor may move the matches of this part, over text where none is found, or reorder them.
+        """
+        pattern = self.pattern
+        return bool(pattern.pre_match_processor or pattern.post_match_processor or pattern.post_processor)
 
     def _repetitions(
         self, input_string: str, start: int, context: dict[str, Any] | None, leading: _LeadingParts
