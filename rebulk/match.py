@@ -733,7 +733,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if isinstance(predicate, int):
             predicate, index = None, predicate if index is None else index
 
-        merged = list(self.at_index(span[0], predicate))
+        merged = self.at_index(span[0], predicate)
         for marker in self.at_index(span[1] - 1, predicate):
             if marker not in merged:
                 merged.append(marker)
@@ -754,7 +754,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         """
         Retrieves a list of matches from given position
         """
-        return filter_index(self._index_dict[pos], predicate, index)
+        return filter_index(_BaseMatches._base(self._index_dict[pos]), predicate, index)
 
     @property
     def names(self) -> KeysView[str | None]:
