@@ -147,6 +147,20 @@ Chain patterns are ordered compositions of string, functional and regex patterns
 
 ```
 
+Unlike a regex quantifier, a repeated or optional part never gives back the text it took: when the next
+part needs this text, the chain is not found there. Write the repeated part so that it does not match
+this text, or put both parts in one regular expression, which backtracks.
+
+```python
+>>> Rebulk().chain().regex(r'\d').repeater('+').regex(r'\dx').close().matches("12x")
+[]
+>>> Rebulk().chain().regex(r'\d(?!x)').repeater('+').regex(r'\dx').close().matches("12x")
+[<12x:(0, 3)>]
+>>> Rebulk().chain().regex(r'\d+\dx').close().matches("12x")
+[<12x:(0, 3)>]
+
+```
+
 A chain part may stop searching once its repeater is full or a match does not directly
 follow the previous one: do not rely on its `validator` or `formatter` being called for
 every match in the string. A part with several patterns, a `pre_match_processor`, a
