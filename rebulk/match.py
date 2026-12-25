@@ -105,8 +105,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     """
     A custom list[Match] that automatically maintains name, tag, start and end lookup structures.
 
-    They are built at the first lookup and follow the matches added, replaced and removed. A match changed after a
-    lookup is still found under its former position, name and tags, until a match is removed or replaced.
+    Each one is built at its first lookup and follows the matches added, replaced and removed. A match changed after a
+    lookup is still found by it under its former position, name and tags, until a match is removed or replaced.
     """
 
     _base = list
