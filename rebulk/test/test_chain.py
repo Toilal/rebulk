@@ -1288,6 +1288,50 @@ def test_chain_shortened_match_does_not_keep_the_tags_its_validator_added() -> N
     assert [match.tags for match in rebulk.matches("12")] == [["number", "length1"], ["number", "length1"]]
 
 
+def _read_children_and_copy(match: Match) -> Match:
+    assert match.children
+    return copy.copy(match)
+
+
+@pytest.mark.parametrize("processor", ["pre_match_processor", "post_match_processor"])
+@pytest.mark.parametrize("copy_match", [copy.copy, copy.deepcopy, _read_children_and_copy])
+def test_nested_chain_keeps_its_children_when_its_processor_returns_a_copy(
+    processor: str, copy_match: Callable[[Match], Match]
+) -> None:
+    def results(**kwargs: Any) -> list[tuple[int, int]]:
+        rebulk = Rebulk()
+        outer: Any = rebulk.chain(every=True)
+        outer.chain(every=True, **kwargs).regex(r"\d").repeater("+")
+        outer.string("x").repeater("?")
+        return [match.span for match in rebulk.matches("12x")]
+
+    assert results(**{processor: copy_match}) == results() == [(0, 3), (0, 1), (1, 2), (0, 2), (2, 3)]
+
+
+@pytest.mark.parametrize("copy_match", [copy.copy, copy.deepcopy, _read_children_and_copy])
+def test_nested_chain_shortened_after_a_copy_keeps_its_children(copy_match: Callable[[Match], Match]) -> None:
+    rebulk = Rebulk()
+    outer: Any = rebulk.chain(every=True)
+    outer.chain(every=True, pre_match_processor=copy_match, validator=lambda match: len(match) <= 2).regex(
+        r"\d"
+    ).repeater("+")
+    outer.string("3").repeater("?")
+
+    assert [match.span for match in rebulk.matches("123")] == [(0, 3), (0, 1), (1, 2), (0, 2), (2, 3)]
+
+
+def test_child_attached_elsewhere_by_a_processor_keeps_its_parent() -> None:
+    other = Match(0, 1)
+
+    def processor(match: Match) -> Match:
+        match.children[0].parent = other
+        return copy.copy(match)
+
+    match = Rebulk().regex(r"(\d)(\d)", every=True, post_match_processor=processor).matches("12")[0]
+
+    assert [child.parent for child in match.children] == [other, match]
+
+
 def _count_shortening_work(length: int, kept: int) -> tuple[int, int]:
     validated = 0
     work = 0

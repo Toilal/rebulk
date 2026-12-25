@@ -16,6 +16,7 @@ from .pattern import (
     Pattern,
     RePattern,
     StringPattern,
+    _adopt_children,
     filter_match_kwargs,
     next_position,
     position_past_end,
@@ -514,7 +515,8 @@ class Chain(Pattern):
                 continue
             if self._process_match(processed, match_index):
                 # An outer chain needs the children of its own matches.
-                match.children = match.children
+                processed.children = processed.children
+                _adopt_children(processed, match)
                 return processed
         return None
 
