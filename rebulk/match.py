@@ -123,14 +123,14 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
 
     def _drop_lookups(self) -> None:
         """
-        Drop the lookup structures, built again at the next lookup, and compute the maximum end of the matches.
+        Drop the lookup structures and the maximum end of the matches, computed again at the next lookup.
         """
         self.__name_dict: dict[str | None, list[Match]] | None = None
         self.__tag_dict: dict[str, list[Match]] | None = None
         self.__start_dict: dict[int, list[Match]] | None = None
         self.__end_dict: dict[int, list[Match]] | None = None
         self.__index_dict: dict[int, list[Match]] | None = None
-        self._max_end = max((match.end for match in self._delegate), default=0)
+        self._max_end: int | None = None
 
     @property
     def _name_dict(self) -> dict[str | None, list[Match]]:
@@ -197,7 +197,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if self.__index_dict is not None:
             for index in range(*match.span):
                 _BaseMatches._base_add(self._index_dict[index], match)
-        self._max_end = max(self._max_end, match.end)
+        if self._max_end is not None:
+            self._max_end = max(self._max_end, match.end)
 
     @overload
     def previous(self, match: Match, predicate: int) -> Match | None: ...
@@ -252,7 +253,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype:
         """
         current = match.start + 1
-        while current <= self._max_end:
+        while current <= self.max_end:
             next_matches = self.starting(current)
             if next_matches:
                 return filter_index(next_matches, predicate, index)
@@ -535,6 +536,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         Retrieves the maximum index.
         :return:
         """
+        if self._max_end is None:
+            self._max_end = max((match.end for match in self._delegate), default=0)
         return max(len(self.input_string), self._max_end) if self.input_string else self._max_end
 
     def _hole_start(self, position: int, ignore: Callable[[Match], Any] | None = None) -> int:
