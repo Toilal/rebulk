@@ -347,9 +347,9 @@ All patterns accept the following keyword options.
 ### Post processor example
 
 A new match returned by a `post_processor` becomes the parent of the children it holds whose parent was given to
-the processor and not returned. The last one returned does when several hold the same children. Children that the
-processor was given and did not return either keep the replaced match as their parent. In all the cases where the
-parent does not change, the processor can set the `parent` of the children itself.
+the processor and not returned; when several new matches hold the same children, the last one does. But the
+children that the processor was given too, and did not return, keep the replaced match as their parent: a
+processor that leaves them out sets their `parent` itself.
 
 ```python
 >>> import copy
