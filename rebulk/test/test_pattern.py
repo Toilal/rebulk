@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import copy
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -13,6 +13,9 @@ from ..match import Match, Matches
 from ..pattern import FunctionalPattern, Pattern, RePattern, StringPattern
 from ..rebulk import Rebulk
 from ..remodule import REGEX_ENABLED
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class TestStringPattern:
@@ -160,6 +163,32 @@ class TestStringPattern:
         assert [match.span for match in rebulk.matches("12")] == [(0, 2), (0, 1), (1, 2)]
         assert [match.span for match in rebulk.matches("ab-")] == [(0, 3), (0, 2), (0, 1), (1, 2), (2, 3)]
 
+    def test_post_processor_links_the_children_it_leaves_out(self) -> None:
+        def copy_and_link_parents(matches: list[Match], pattern: Pattern) -> Iterator[Match]:
+            for match in matches:
+                if not match.parent:
+                    copied = copy.copy(match)
+                    for child in copied.children:
+                        if child.parent is match:
+                            child.parent = copied
+                    yield copied
+
+        def parents(input_string: str, **options: Any) -> list[Any]:
+            rebulk = Rebulk().regex(r"(\d)(\d)", every=True, **options)
+            outer: Any = rebulk.chain(every=True, **options)
+            outer.chain(every=True).regex(r"[a-z]").repeater("+")
+            outer.string("-")
+            match = rebulk.matches(input_string)[0]
+            family = [match, *match.children]
+            return [(child.span, [other.span for other in family if other is child.parent]) for child in match.children]
+
+        linked = parents("12", post_processor=copy_and_link_parents)
+        assert linked == parents("12") == [((0, 1), [(0, 2)]), ((1, 2), [(0, 2)])]
+
+        linked = parents("ab-", post_processor=copy_and_link_parents)
+        assert linked == parents("ab-")
+        assert linked == [((0, 1), [(0, 2)]), ((1, 2), [(0, 2)]), ((0, 2), [(0, 3)]), ((2, 3), [(0, 3)])]
+
     def test_post_processor_links_the_copies_of_parents_and_children(self) -> None:
         def copy_and_link_all(matches: list[Match], pattern: Pattern) -> list[Match]:
             copies = {id(match): copy.copy(match) for match in matches}
@@ -173,7 +202,7 @@ class TestStringPattern:
 
         def links(input_string: str, **options: Any) -> list[Any]:
             rebulk = Rebulk().regex(r"(\d)(\d)", every=True, **options)
-            outer: Any = rebulk.chain(every=True)
+            outer: Any = rebulk.chain(every=True, **options)
             outer.chain(every=True, **options).regex(r"[a-z]").repeater("+")
             outer.string("-")
             matches = rebulk.matches(input_string)
