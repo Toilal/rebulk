@@ -150,10 +150,14 @@ class RemoveMatch(Consequence):
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         if is_iterable(when_response):
             ret = []
-            distinct = {id(match): match for match in when_response}
-            for match in distinct.values():
+            when_response = list(when_response)
+            taken = set()
+            for match in when_response:
+                if id(match) in taken and not any(held is match for held in matches):
+                    continue
                 if match in matches:
                     matches.remove(match)
+                    taken.add(id(match))
                     ret.append(match)
             return ret
         if when_response in matches:

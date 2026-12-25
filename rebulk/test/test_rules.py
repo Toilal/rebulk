@@ -301,6 +301,14 @@ class TestEqualMatches:
 
         assert [match.tags for match in rebulk.matches("ab")] == [["a"]]
 
+    def test_remove_a_match_held_twice(self) -> None:
+        held, equal = Match(0, 2, private=True), Match(0, 2)
+        matches = Matches([equal, held, held])
+        RemoveMatch().then(matches, [held, held, held], None)
+
+        assert len(matches) == 1
+        assert matches[0] is equal
+
     def test_remove_a_match_not_in_the_sequence(self) -> None:
         matches = Matches([Match(0, 2, tags=["a"]), Match(3, 4)])
         RemoveMatch().then(matches, [Match(0, 2, tags=["b"])], None)
