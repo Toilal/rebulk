@@ -1321,11 +1321,13 @@ def test_chain_part_stops_at_its_repeater(repeater: str, expected: list[tuple[st
 def test_chain_part_never_gives_back_the_text_it_took() -> None:
     repeated = Rebulk().chain().regex(r"\d").repeater("+").regex(r"\dx").close()
     optional = Rebulk().chain().string("a").repeater("?").string("ab").close()
+    quantified = Rebulk().chain().regex(r"\d+").regex(r"\dx").close()
     lookahead = Rebulk().chain().regex(r"\d(?!x)").repeater("+").regex(r"\dx").close()
     single_regex = Rebulk().chain().regex(r"\d+\dx").close()
 
     assert [m.span for m in repeated.matches("12x")] == []
     assert [m.span for m in optional.matches("ab")] == []
+    assert [m.span for m in quantified.matches("12x")] == []
     assert [m.span for m in lookahead.matches("12x")] == [(0, 3)]
     assert [m.span for m in single_regex.matches("12x")] == [(0, 3)]
 
