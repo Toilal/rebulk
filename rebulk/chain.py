@@ -33,6 +33,7 @@ class _ChainStep:
     """
 
     part: ChainPart
+    match_index: int
     raw_start: int
     # Where the chain goes on after this step.
     offset: int
@@ -226,12 +227,6 @@ class _ChainContent:
         ]
         for rank, step in enumerate(order):
             step.rank = rank
-        droppable = 0
-        for part_steps in reversed(parts):
-            required = part_steps[0].part.repeater_start
-            droppable += len(part_steps) - required
-            if required:
-                break
         indexes = {id(step): index for index, step in enumerate(steps)}
         left: list[tuple[int, int, int | None] | None] = []
         start, end = len(self._match.input_string or ""), -1
@@ -243,11 +238,29 @@ class _ChainContent:
                 start, end = min(start, built_start), max(end, built_end)
             if step.position is not None and indexes[id(step)] > last[0]:
                 last = indexes[id(step)], step.position
-        for dropped, extent in enumerate(itertools.islice(reversed(left), droppable), 1):
+        for dropped, extent in enumerate(itertools.islice(reversed(left), self._count_droppable(order)), 1):
             if extent is not None:
                 self.dropped = dropped
                 self._given = None
                 yield extent
+
+    @staticmethod
+    def _count_droppable(order: list[_ChainStep]) -> int:
+        """
+        Count the steps to drop, in order, before a part has fewer repetitions than its repeater asks for.
+
+        Repetitions are counted by index, as the repeater does: each pattern of a part has its own indexes.
+        """
+        droppable = 0
+        for part, part_steps in itertools.groupby(order, lambda step: step.part):
+            steps = list(part_steps)
+            droppable += len(steps)
+            required: int = part.repeater_start
+            if required:
+                enough = (kept for kept, step in enumerate(reversed(steps), 1) if step.match_index >= required - 1)
+                # A function may return its matches in any order: the last index alone is not enough.
+                return droppable - max(required, next(enough))
+        return droppable
 
 
 def _is_searched_as_chain(pattern: Pattern) -> bool:
@@ -411,7 +424,9 @@ class Chain(Pattern):
         """
         Steps of the raw matches of a part that share an index: there are several when the part has several patterns.
         """
-        steps = [_ChainStep(chain_part, raw.raw_start, next_position(raw), [], None) for raw in raw_matches]
+        steps = [
+            _ChainStep(chain_part, raw.match_index, raw.raw_start, next_position(raw), [], None) for raw in raw_matches
+        ]
         for match in matches:
             initiator = match.initiator
             # A new match returned by a processor goes with the raw match it follows.
