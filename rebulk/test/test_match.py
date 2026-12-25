@@ -286,6 +286,64 @@ class TestMatchesClass:
         assert matches[1] == self.match4
         assert matches[2] == self.match3
 
+    @pytest.mark.parametrize("index", [1, slice(1, 2)])
+    def test_lookups_after_a_replacement(self, index: int | slice) -> None:
+        kept = Match(0, 2, name="kept", tags=["kept"])
+        replaced = Match(2, 6, name="old", tags=["old"])
+        added = Match(3, 5, name="new", tags=["new"])
+        matches = Matches([kept, replaced])
+        self._look_up(matches)
+
+        if isinstance(index, slice):
+            matches[index] = iter([added])
+        else:
+            matches[index] = added
+
+        assert list(matches) == [kept, added]
+        assert matches.max_end == 5
+        assert list(matches.names) == ["kept", "new"]
+        assert list(matches.tags) == ["kept", "new"]
+        assert matches.named("old") == matches.tagged("old") == []
+        assert matches.starting(2) == matches.ending(6) == matches.at_index(2) == []
+        assert matches.named("new") == matches.tagged("new") == [added]
+        assert matches.starting(3) == matches.ending(5) == matches.at_index(4) == [added]
+        assert [hole.span for hole in matches.holes()] == [(2, 3)]
+
+    def test_remove_a_match_changed_after_a_lookup(self) -> None:
+        kept = Match(0, 2, name="kept", tags=["kept"])
+        changed = Match(2, 5, name="old", tags=["old"])
+        matches = Matches([kept, changed])
+        self._look_up(matches)
+
+        changed.start, changed.end, changed.name, changed.tags = 3, 4, "new", ["new"]
+        matches.remove(changed)
+
+        assert list(matches) == [kept]
+        assert matches.max_end == 2
+        assert list(matches.names) == ["kept"]
+        assert list(matches.tags) == ["kept"]
+        for name in "old", "new":
+            assert matches.named(name) == matches.tagged(name) == []
+        for index in range(2, 6):
+            assert matches.starting(index) == matches.ending(index + 1) == matches.at_index(index) == []
+
+    def test_max_end_after_a_removal(self) -> None:
+        matches = Matches([Match(0, 2), Match(1, 3), Match(4, 6)])
+
+        matches.remove(matches[2])
+        assert matches.max_end == 3
+
+        del matches[:]
+        assert matches.max_end == 0
+
+    @staticmethod
+    def _look_up(matches: Matches) -> None:
+        assert matches.names
+        assert matches.tags
+        assert matches.starting(0)
+        assert matches.ending(2)
+        assert matches.at_index(0)
+
     def test_constructor(self) -> None:
         matches = Matches([self.match1, self.match2, self.match3, self.match4])
 
