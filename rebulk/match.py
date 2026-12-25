@@ -31,7 +31,7 @@ from .loose import ensure_list, filter_index
 from .utils import is_iterable
 
 if TYPE_CHECKING:
-    from .chain import _ChainStep
+    from .chain import _ChainContent
     from .debug import Frame
 
 T = TypeVar("T")
@@ -1050,8 +1050,8 @@ class Match:
         # Where a chain goes on, when it is past the end of the match (raw end, or text its validator emptied): this
         # end, and the position the chain reached.
         self._chain_position: tuple[int, int] | None = None
-        # What the parts of a chain matched, in order, for its validator to be given shorter matches.
-        self._chain_steps: list[_ChainStep] = []
+        # What a chain match is made of, from which its children are read.
+        self._chain_content: _ChainContent | None = None
         # Set by Pattern processing for matches produced by repeated/multi patterns.
         self.match_index: int = 0
         self.defined_at: Frame | None = pattern.defined_at if pattern else defined_at()
@@ -1075,7 +1075,8 @@ class Match:
         Children matches.
         """
         if self._children is None:
-            self._children = Matches(None, self.input_string)
+            content = self._chain_content
+            self._children = content.read_children(self.input_string) if content else Matches(None, self.input_string)
         return self._children
 
     @children.setter

@@ -10,7 +10,7 @@ import pytest
 
 from rebulk.pattern import FunctionalPattern, Pattern, RePattern, StringPattern
 
-from ..chain import Chain
+from ..chain import Chain, _BuiltState
 from ..match import Match, Matches
 from ..rebulk import Rebulk
 from ..validators import chars_before, chars_surround
@@ -1098,6 +1098,43 @@ def test_chain_shortened_match_does_not_keep_the_tags_its_validator_added() -> N
     rebulk.chain(validator=validator, tags=["number"]).regex(r"\d").repeater("+")
 
     assert [match.tags for match in rebulk.matches("12")] == [["number", "length1"], ["number", "length1"]]
+
+
+def _count_shortening_work(length: int, kept: int) -> tuple[int, int]:
+    validated = 0
+    work = 0
+
+    def count(owner: type, name: str) -> None:
+        method = getattr(owner, name)
+
+        def counted(*args: Any) -> Any:
+            nonlocal work
+            work += 1
+            return method(*args)
+
+        monkeypatch.setattr(owner, name, counted)
+
+    def validator(match: Match) -> bool:
+        nonlocal validated
+        validated += 1
+        return len(match) == kept
+
+    rebulk = Rebulk()
+    chain = rebulk.chain(validator=validator).regex(r"\d").repeater("+")
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        count(Matches, "_add_match")
+        count(_BuiltState, "__init__")
+        count(_BuiltState, "restore")
+        found = chain._chain.matches("1" * length)
+
+    assert len(found) == (length if kept else 0)
+    return validated, work
+
+
+def test_chain_shortens_its_match_without_reading_its_children() -> None:
+    assert _count_shortening_work(40, 0) == (40, 0)
+    # The only children read are the ones of the matches found.
+    assert _count_shortening_work(40, 1) == (40 * 41 / 2, 40 * 2)
 
 
 def _count_chain_calls(length: int, nested: bool) -> tuple[int, int, int]:
