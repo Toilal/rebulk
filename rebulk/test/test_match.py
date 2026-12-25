@@ -440,6 +440,20 @@ class TestMatchesClass:
 
         assert matches.conflicting(match) == [other]
 
+    def test_conflicting_leaves_out_a_match_whose_value_differs_from_itself(self) -> None:
+        match, other = Match(0, 3, value=float("nan")), Match(2, 4)
+        matches = Matches([match, other])
+
+        assert matches.conflicting(match) == [other]
+
+    def test_conflicting_does_not_format_a_match_without_conflict(self) -> None:
+        formatted: list[str] = []
+        match = Match(0, 3, formatter=formatted.append, input_string="abc")
+        matches = Matches([match])
+
+        assert matches.conflicting(match) == []
+        assert formatted == []
+
     def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
         read = 0
 
