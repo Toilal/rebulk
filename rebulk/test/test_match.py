@@ -765,6 +765,13 @@ class TestMaches:
         assert len(holes) == 4
         assert [hole.value for hole in holes] == ["Test hole ", " with ", " separators ", " included"]
 
+    @pytest.mark.parametrize("position", [2, 3])
+    def test_holes_empty_match_on_the_last_character(self, position: int) -> None:
+        matches = Matches([Match(0, 2), Match(position, position)], "abc")
+
+        assert [hole.span for hole in matches.holes()] == [(2, 3)]
+        assert [hole.span for hole in matches.holes(1, 3)] == [(2, 3)]
+
     def test_holes_from_a_match(self) -> None:
         input_string = "ab cd ef"
         matches = Matches([Match(6, 8, input_string=input_string)], input_string)
