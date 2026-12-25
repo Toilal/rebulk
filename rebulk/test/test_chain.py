@@ -1370,8 +1370,8 @@ def test_chain_validator_sees_the_copy_of_its_processor_as_the_parent_of_the_chi
     assert [child.parent for child in match.children] == [match] * length
 
 
-def _wrap(match: Match) -> Match:
-    wrapper = Match(*match.span, input_string=match.input_string)
+def _wrap(match: Match, copied: bool = False) -> Match:
+    wrapper = copy.copy(match) if copied else Match(*match.span, input_string=match.input_string)
     wrapper.children = Matches([match], match.input_string)
     match.parent = wrapper
     return wrapper
@@ -1383,6 +1383,7 @@ def _wrap(match: Match) -> Match:
         (lambda match: match.children[-1], [1, 2]),
         (lambda match: match.children[0], [2]),
         (_wrap, [0, 1, 2, 3]),
+        (partial(_wrap, copied=True), [0, 1, 2, 3]),
         (copy.copy, [0, 1, 2]),
         (_return_new_match, [0, 1, 2]),
     ],
@@ -1408,6 +1409,24 @@ def test_chain_children_only_change_parent_for_a_match_that_holds_them(
     match = rebulk._patterns[0].matches("1")[0]
 
     assert [depth(match) for match in lineage(match)] == depths
+
+
+def test_chain_children_removed_by_a_processor_keep_their_parent() -> None:
+    removed: list[Match] = []
+
+    def processor(match: Match) -> Match:
+        copied = copy.copy(match)
+        removed.extend(match.children)
+        match.children.clear()
+        return copied
+
+    rebulk = Rebulk()
+    rebulk.chain(pre_match_processor=processor).regex(r"\d").repeater("+")
+    match = rebulk.matches("12")[0]
+
+    assert not match.children
+    assert len(removed) == 2
+    assert all(child.parent and child.parent is not match for child in removed)
 
 
 def test_chain_match_stays_the_parent_of_its_children_read_from_a_copy() -> None:

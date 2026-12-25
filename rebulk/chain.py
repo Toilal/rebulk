@@ -209,7 +209,8 @@ class _ChainContent:
         """
         Make a copy of the match the parent of the children, once they are computed.
         """
-        _adopt_children(match, self._given or self._children or (), {id(self._match)})
+        children = self._children if self._given is None else self._given
+        _adopt_children(match, children or (), {id(self._match)})
         self._match = match
 
     def _keep_states(self) -> None:
@@ -523,7 +524,8 @@ class Chain(Pattern):
                 break
             if content.dropped and (not isinstance(processed, Match) or processed.end <= processed.start):
                 continue
-            if processed is not match and processed._chain_content is content:
+            # A match that already has children was made their parent with its processor.
+            if processed is not match and processed._children is None and processed._chain_content is content:
                 content.set_parent(processed)
             if self._process_match(processed, match_index):
                 # An outer chain needs the children of its own matches.
