@@ -747,15 +747,15 @@ def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
 
 def _keep_cut(match: Match, raw_match: Match, position: int) -> None:
     """
-    Move the end of a raw match as a validator moved the one of the match that replaced it.
+    Cut off a raw match the text that a validator cut off the match that replaced it.
 
     :param position: where the chain went on after the match, before its validator.
     """
+    raw_position = next_position(raw_match)
     if match.raw_end <= match.start:
-        position = max(position, next_position(raw_match))
         raw_match.raw_end = raw_match.raw_start
-        raw_match._chain_position = raw_match.raw_end, position
-    elif next_position(match) != position:
+        raw_match._chain_position = raw_match.raw_end, raw_position
+    elif next_position(match) < position and raw_match.raw_start < match.raw_end < raw_position:
         raw_match.raw_end = match.raw_end
 
 

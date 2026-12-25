@@ -1487,6 +1487,42 @@ def test_chain_part_post_processor_copies_the_matches_of_several_patterns(
     assert results(post_processor=copy_all) == results()
 
 
+@pytest.mark.parametrize(
+    ("pattern", "moves", "cut", "input_string", "expected"),
+    [
+        ("c", (-2, 0), 2, "abcd", ["a"]),
+        (r"\d", (0, 2), 1, "1-2", ["1-", "2"]),
+        (r"\d--", (0, -1), 1, "1--2--", ["1", "2"]),
+        (r"\d--", (0, 0), 1, "1--2--", ["1-", "2-"]),
+    ],
+)
+def test_chain_part_goes_on_from_its_own_text_after_a_moved_match_was_cut(
+    pattern: str, moves: tuple[int, int], cut: int, input_string: str, expected: list[str]
+) -> None:
+    def cut_end(match: Match) -> bool:
+        match.end -= cut
+        return True
+
+    rebulk = Rebulk()
+    options = _replacing_processor("pre_match_processor", *moves)
+    rebulk.chain().regex(pattern, validator=cut_end, **options).repeater("+")
+
+    assert [m.raw for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_part_goes_on_from_its_own_text_after_a_longer_match_was_emptied() -> None:
+    def empty_first(match: Match) -> bool:
+        if match.start == 0:
+            match.end = match.start
+        return True
+
+    rebulk = Rebulk()
+    options = _replacing_processor("pre_match_processor", 0, 1)
+    rebulk.chain().regex(r"\d", validator=empty_first, **options).string("-").repeater("?")
+
+    assert [m.raw for m in rebulk.matches("1-2")] == ["-", "2"]
+
+
 def test_chain_part_post_processor_copies_the_new_matches_of_a_match_processor() -> None:
     def copy_all(matches: list[Match], pattern: Any) -> list[Match]:
         return [copy.copy(match) for match in matches]
