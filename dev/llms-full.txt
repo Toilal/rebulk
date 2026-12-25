@@ -263,7 +263,8 @@ called several times on the same text to find this position.
 ```
 
 When the `validator` of a chain refuses its match, it is called again on shorter ones: the last thing
-its parts matched is left out, one repetition at a time, until the validator accepts or nothing is left.
+its parts matched is left out, one repetition at a time, until the validator accepts or a part, hidden or
+not, would have fewer repetitions than its `repeater` asks for.
 A `pre_match_processor` of the chain is given each shorter match too, before the validator.
 The chain then goes on after the match it returns, so the text left out is searched again. When every
 shorter match is refused, it goes on after the whole one.
@@ -272,6 +273,16 @@ shorter match is refused, it goes on after the whole one.
 >>> r = Rebulk().chain(validator=lambda match: len(match) == 2).regex(r'\d').repeater('+').close()
 >>> r.matches("1234")
 [<12:(0, 2)>, <34:(2, 4)>]
+
+```
+
+The `validator` of a part only filters what the part gives to the chain. A repetition it refuses is left out
+of the match, but still counts for the `repeater`: the chain matches even without a required part.
+
+```python
+>>> r = Rebulk().chain().regex('a').regex(r'\d', validator=lambda match: match.raw != '1').close()
+>>> r.matches("a1 a2")
+[<a:(0, 1)>, <a2:(3, 5)>]
 
 ```
 
