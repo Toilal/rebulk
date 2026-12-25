@@ -144,7 +144,7 @@ class Rule(CustomRule):
 
 class RemoveMatch(Consequence):
     """
-    Remove matches returned by then
+    Remove matches returned by then, and return the ones that were held in the sequence
     """
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
@@ -155,15 +155,20 @@ class RemoveMatch(Consequence):
             for match in when_response:
                 if id(match) in taken and not any(held is match for held in matches):
                     continue
-                if match in matches:
-                    matches.remove(match)
+                removed = self._remove(matches, match)
+                if removed is not None:
                     taken.add(id(match))
-                    ret.append(match)
+                    ret.append(removed)
             return ret
-        if when_response in matches:
-            matches.remove(when_response)
-            return when_response
-        return None
+        return self._remove(matches, when_response)
+
+    @staticmethod
+    def _remove(matches: Matches, match: Match) -> Match | None:
+        if match not in matches:
+            return None
+        held = match if any(item is match for item in matches) else matches[matches.index(match)]
+        matches.remove(held)
+        return held
 
 
 class AppendMatch(Consequence):
