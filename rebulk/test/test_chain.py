@@ -2214,7 +2214,7 @@ def test_chain_is_retried_further_than_a_repeated_first_match_moved_back(raw_end
     assert not rebulk.matches("  1 2 3")
 
 
-def _count_repeated_first_part_calls(length: int, text: str) -> tuple[int, int]:
+def _count_repeated_first_part_calls(length: int, text: str, nested: str | None) -> tuple[int, int]:
     validated = 0
 
     def validator(match: Match) -> bool:
@@ -2223,14 +2223,34 @@ def _count_repeated_first_part_calls(length: int, text: str) -> tuple[int, int]:
         return True
 
     rebulk = Rebulk().defaults(validator=validator)
-    rebulk.chain().regex(r"\d").repeater(3)
+    outer: Any = rebulk.chain()
+    chain = outer
+    if nested:
+        outer.string("x")
+        chain = outer.chain().defaults(validator=validator)
+    chain.regex(r"\d").repeater(3)
+    if nested:
+        outer._chain.parts[1].repeater(nested)
 
     return len(rebulk.matches(text * length)), validated
 
 
-@pytest.mark.parametrize(("text", "kept"), [("1 ", 0), ("12 ", 0), ("12 345 ", 1)])
-def test_chain_calls_grow_with_its_string_when_its_first_part_is_repeated(text: str, kept: int) -> None:
-    counts = [_count_repeated_first_part_calls(length, text) for length in (50, 100, 150)]
+@pytest.mark.parametrize(
+    ("text", "nested", "kept"),
+    [
+        ("1 ", None, 0),
+        ("12 ", None, 0),
+        ("12 345 ", None, 1),
+        ("x1 ", "{1}", 0),
+        ("x12 x345 ", "{1}", 1),
+        ("x12 x345678 ", "+", 1),
+        ("x12 x345678 ", "?", 2),
+    ],
+)
+def test_chain_calls_grow_with_its_string_when_its_first_part_is_repeated(
+    text: str, nested: str | None, kept: int
+) -> None:
+    counts = [_count_repeated_first_part_calls(length, text, nested) for length in (50, 100, 150)]
     assert [matches for matches, _ in counts] == [50 * kept, 100 * kept, 150 * kept]
 
     first, second, third = (validated for _, validated in counts)
