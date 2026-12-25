@@ -66,6 +66,15 @@ def _element_type(hint: Any) -> type | None:
     return None
 
 
+def _is_list_hint(hint: Any) -> bool:
+    """Recognize list annotations, including an Optional wrapper."""
+    origin = get_origin(hint)
+    if origin is Union or origin is UnionType:
+        non_none = [arg for arg in get_args(hint) if arg is not type(None)]
+        return len(non_none) == 1 and _is_list_hint(non_none[0])
+    return hint is list or origin is list
+
+
 def _contradicts(hint: Any, declared: type) -> bool:
     """
     True when a model field annotation contradicts a declared key ``value_type``.
@@ -842,10 +851,13 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         ``model`` may be:
 
         * a ``dataclass`` or ``TypedDict`` — each field is filled from matches
-          sharing its name: a ``list[...]`` field collects all values (in match
-          order), any other field takes the first value. A field with no value
-          is left to its default (dataclass, or raises if required) or omitted
-          (``TypedDict``).
+          sharing its name: a list field (including a bare or optional list)
+          collects all values in match order, any other field takes the first
+          value. Unmatched dataclass fields use their defaults when present.
+          List fields without defaults collect an empty list; other required
+          dataclass fields raise if unmatched, and unmatched non-list
+          ``TypedDict`` fields are omitted. Dataclass fields with ``init=False``
+          are left to the dataclass itself.
         * a ``list[...]`` type of a *scalar* item — returns the values of all
           matches. ``list`` of a ``dataclass`` / ``TypedDict`` is rejected:
           matches are a flat sequence with no record grouping to build several
@@ -873,9 +885,17 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     "several structured items; use list of a scalar type, or a single dataclass/TypedDict"
                 )
             return cast("M", [match.value for match in self])
+        defaulted_fields: set[str] = set()
         if dataclasses.is_dataclass(model):
             hints = get_type_hints(model)
-            field_names: Iterable[str] = [data_field.name for data_field in dataclasses.fields(model)]
+            init_fields = [data_field for data_field in dataclasses.fields(model) if data_field.init]
+            field_names: Iterable[str] = [data_field.name for data_field in init_fields]
+            defaulted_fields = {
+                data_field.name
+                for data_field in init_fields
+                if data_field.default is not dataclasses.MISSING
+                or data_field.default_factory is not dataclasses.MISSING
+            }
         elif is_typeddict(model):
             hints = get_type_hints(model)
             field_names = hints
@@ -895,8 +915,9 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     f"declared key {name!r} of value_type {declared.value_type!r}"
                 )
             values = [match.value for match in self._name_dict.get(name, ())]
-            if get_origin(hint) is list:
-                kwargs[name] = values
+            if _is_list_hint(hint):
+                if values or name not in defaulted_fields:
+                    kwargs[name] = values
             elif values:
                 kwargs[name] = values[0]
         return model(**kwargs)

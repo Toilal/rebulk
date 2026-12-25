@@ -485,8 +485,10 @@ for the matching group name (a pattern-level `formatter` still overrides it).
 ### Projecting onto a dataclass or TypedDict
 
 `Matches.to(...)` projects matches onto a typed target. Each field is filled from matches
-sharing its name: a `list[...]` field collects all values, any other field takes the
-first, and unmatched fields fall back to their default.
+sharing its name: a list field (including a bare or optional list) collects all values
+in match order. Other fields take the first value. Unmatched dataclass fields use their
+defaults or default factories when present; list fields without defaults receive an
+empty list. Fields declared with `init=False` are left to the dataclass itself.
 
 ```python
 >>> from dataclasses import dataclass, field
@@ -504,8 +506,9 @@ Movie(year=2008, title='Big Buck Bunny', tags=['HD', 'BluRay'])
 
 ```
 
-`to` also accepts a `TypedDict` (unmatched keys are omitted), a primitive type (returns
-the first value), or a `list[...]` of a scalar type (returns all values). A `list` of a
+`to` also accepts a `TypedDict` (unmatched list fields receive an empty list and other
+unmatched keys are omitted), a primitive type (returns the first value), or a
+`list[...]` of a scalar type (returns all values). A `list` of a
 dataclass or `TypedDict` is rejected, as a flat match sequence has no record grouping.
 
 ### Verifying declared keys
