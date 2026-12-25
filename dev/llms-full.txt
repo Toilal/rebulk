@@ -259,6 +259,33 @@ does not match this text, or put both parts in one regular expression, which bac
 
 ```
 
+A part may have several patterns. One repetition is what they match at the first position where any of them
+does, so a part without a `repeater` takes one repetition, whatever the number of its patterns.
+
+```python
+>>> Rebulk().chain().string('a').string('1', '2').close().matches("a12 a21")
+[<a1:(0, 2)>, <a2:(4, 6)>]
+>>> Rebulk().chain().string('a').string('1', '2').repeater('+').close().matches("a12 a21")
+[<a12:(0, 3)>, <a21:(4, 7)>]
+
+```
+
+When several of them match at the same position, all their matches are kept, and the chain goes on after the
+one of the last pattern declared, even when its validator refuses it: their order matters. A repetition that
+the validator refuses takes its text too, as in a single regular expression: the other patterns are not
+searched inside it.
+
+```python
+>>> Rebulk().chain().string('12', '1').string('2x').close().matches("12x")
+[<12x:(0, 3)>]
+>>> Rebulk().chain().string('1', '12').string('2x').close().matches("12x")
+[]
+
+```
+
+A chain nested in another one is a single match. When several patterns match at the position of its last
+repetition, the outer chain goes on after the one that goes the furthest, whatever their order.
+
 A chain part may stop searching once its repeater is full or a match does not directly
 follow the previous one: do not rely on its `validator` or `formatter` being called for
 every match in the string. A part with several patterns, a `pre_match_processor`, a
