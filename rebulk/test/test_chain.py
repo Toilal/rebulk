@@ -2346,6 +2346,28 @@ def test_nested_chain_goes_on_from_the_end_of_a_group_shorter_than_its_pattern()
     assert results("-x") == [(0, 3)]
 
 
+@pytest.mark.parametrize("processor", ["pre_match_processor", "post_match_processor", "post_processor"])
+@pytest.mark.parametrize(("raw_end", "expected"), [(None, []), (2, [(0, 3)])])
+def test_nested_chain_goes_on_from_the_raw_end_set_by_the_processor_of_its_last_part(
+    processor: str, raw_end: int | None, expected: list[tuple[int, int]]
+) -> None:
+    def shorten(match: Match) -> Match:
+        shorter = Match(match.start, match.end - 1, input_string=match.input_string)
+        shorter.raw_end = raw_end
+        return shorter
+
+    def shorten_all(matches: list[Match], pattern: Any) -> list[Match]:
+        return [shorten(match) for match in matches]
+
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    options: dict[str, Any] = {processor: shorten_all if processor == "post_processor" else shorten}
+    outer.chain().regex(r"\d-", **options)
+    outer.string("x")
+
+    assert [match.span for match in rebulk.matches("1-x")] == expected
+
+
 def test_nested_chain_repeats_from_the_raw_end_of_its_last_part() -> None:
     rebulk = Rebulk()
     outer = rebulk.chain()
