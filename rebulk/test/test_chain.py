@@ -1370,6 +1370,46 @@ def test_chain_validator_sees_the_copy_of_its_processor_as_the_parent_of_the_chi
     assert [child.parent for child in match.children] == [match] * length
 
 
+def _wrap(match: Match) -> Match:
+    wrapper = Match(*match.span, input_string=match.input_string)
+    wrapper.children = Matches([match], match.input_string)
+    match.parent = wrapper
+    return wrapper
+
+
+@pytest.mark.parametrize(
+    ("processor", "depths"),
+    [
+        (lambda match: match.children[-1], [1, 2]),
+        (lambda match: match.children[0], [2]),
+        (_wrap, [0, 1, 2, 3]),
+        (copy.copy, [0, 1, 2]),
+        (_return_new_match, [0, 1, 2]),
+    ],
+)
+def test_chain_children_only_change_parent_for_a_match_that_holds_them(
+    processor: Callable[[Match], Match], depths: list[int]
+) -> None:
+    def lineage(match: Match) -> Iterator[Match]:
+        yield match
+        for child in match.children:
+            if child.parent is match:
+                yield from lineage(child)
+
+    def depth(match: Match) -> int:
+        ancestors = 0
+        while match.parent and ancestors < 10:
+            match = match.parent
+            ancestors += 1
+        return ancestors
+
+    rebulk = Rebulk()
+    rebulk.chain(pre_match_processor=processor).chain().regex(r"\d")
+    match = rebulk._patterns[0].matches("1")[0]
+
+    assert [depth(match) for match in lineage(match)] == depths
+
+
 def test_chain_match_stays_the_parent_of_its_children_read_from_a_copy() -> None:
     copies: list[Match] = []
 

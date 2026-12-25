@@ -523,7 +523,7 @@ class Chain(Pattern):
                 break
             if content.dropped and (not isinstance(processed, Match) or processed.end <= processed.start):
                 continue
-            if processed is not match:
+            if processed is not match and processed._chain_content is content:
                 content.set_parent(processed)
             if self._process_match(processed, match_index):
                 # An outer chain needs the children of its own matches.
