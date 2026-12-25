@@ -18,7 +18,7 @@ from .utils import find_all, get_first_defined, is_iterable
 from .validators import allways_true
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
 
 def _callable_or_none(value: Any) -> Callable[..., Any] | None:
@@ -349,7 +349,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             if ret is not None:
                 if ret and ret is not match:
                     _link_raw_match(ret, match._replaced or match)
-                    _adopt_children(ret, match)
+                    _adopt_children(ret, ret._children or (), {id(match)})
                     if positions:
                         _keep_position(ret, positions)
                 return ret
@@ -414,6 +414,10 @@ class Pattern(BasePattern, metaclass=ABCMeta):
                 given_ids = {id(match) for match in given}
                 new_matches = [match for match in processed if id(match) not in given_ids]
                 _link_raw_matches(new_matches, raw_matches)
+                replaced = given_ids.difference(map(id, processed))
+                # Copies may share the same children: the last one returned is their parent.
+                for match in reversed(new_matches):
+                    _adopt_children(match, (c for c in match._children or () if id(c) not in replaced), replaced)
                 if positions:
                     for match in new_matches:
                         _keep_position(match, positions)
@@ -729,12 +733,12 @@ def _link_raw_match(match: Match, raw_match: Match) -> None:
         initiator._replaced = raw_match
 
 
-def _adopt_children(match: Match, replaced: Match) -> None:
+def _adopt_children(match: Match, children: Iterable[Match], replaced: set[int]) -> None:
     """
-    Make a match the parent of its children that still have the match it replaces as their parent.
+    Make a match the parent of the children whose parent is one of the matches replaced, given by their ids.
     """
-    for child in match._children or ():
-        if child.parent is replaced:
+    for child in children:
+        if id(child.parent) in replaced:
             child.parent = match
 
 

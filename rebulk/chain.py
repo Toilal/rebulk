@@ -205,6 +205,13 @@ class _ChainContent:
             self._given = Matches(children, input_string)
         return self._given
 
+    def set_parent(self, match: Match) -> None:
+        """
+        Make a copy of the match the parent of the children, once they are computed.
+        """
+        _adopt_children(match, self._given or self._children or (), {id(self._match)})
+        self._match = match
+
     def _keep_states(self) -> None:
         if not self._states:
             self._states = {id(part): _BuiltState(part) for part in self._parts()}
@@ -227,6 +234,7 @@ class _ChainContent:
         refused = dict(vars(match))
         whole = self._children, self._given
         for shortened, (start, end, position) in enumerate(self._drop_steps()):
+            self._match = match
             self._restore_states()
             if self._states or not shortened:
                 self._collect([match for step in self.steps for match in step.matches])
@@ -515,10 +523,11 @@ class Chain(Pattern):
                 break
             if content.dropped and (not isinstance(processed, Match) or processed.end <= processed.start):
                 continue
+            if processed is not match:
+                content.set_parent(processed)
             if self._process_match(processed, match_index):
                 # An outer chain needs the children of its own matches.
                 processed.children = processed.children
-                _adopt_children(processed, match)
                 return processed
         return None
 
