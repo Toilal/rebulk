@@ -1028,7 +1028,7 @@ class Match:
         # Where a chain goes on, when it is past the end of the match (raw end, or text its validator emptied): this
         # end, and the position the chain reached.
         self._chain_position: tuple[int, int] | None = None
-        # The match a pre match processor was given, when it returned this one in its place.
+        # The match found by the pattern, when a processor returned this one in its place.
         self._replaced: Match | None = None
         # What a chain match is made of, from which its children are read.
         self._chain_content: _ChainContent | None = None

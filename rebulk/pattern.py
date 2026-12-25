@@ -6,6 +6,7 @@ Abstract pattern class definition along with various implementations (regexp, st
 from __future__ import annotations
 
 from abc import ABCMeta, abstractmethod
+from bisect import bisect_right
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 from . import debug
@@ -220,7 +221,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
                 raw_matches.append(match)
                 matches.extend(self._process_matches(match, match_index))
 
-        return self._post_process_matches(matches), raw_matches
+        return self._post_process_matches(matches, raw_matches), raw_matches
 
     @property
     def _should_include_children(self) -> bool:
@@ -319,6 +320,8 @@ class Pattern(BasePattern, metaclass=ABCMeta):
                 valid = bool(validator(match))
                 if match.raw_end <= match.start:
                     match._chain_position = match.raw_end, position
+                if match._replaced:
+                    _keep_cut(match, match._replaced, position)
                 return valid
         return True
 
@@ -344,8 +347,10 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             positions = _positions_by_end([match])
             ret: Match = processor(match)
             if ret is not None:
-                if positions and ret and ret is not match:
-                    _keep_position(ret, positions)
+                if ret and ret is not match:
+                    _link_raw_match(ret, match._replaced or match)
+                    if positions:
+                        _keep_position(ret, positions)
                 return ret
         return match
 
@@ -370,9 +375,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
         accepted = self._accept_match(match, match_index)
         if not accepted:
             return
-        if accepted is not match:
-            accepted._replaced = match
-        match = accepted
+        raw_match, match = match, accepted
 
         for child in match.children:
             if not self._process_match(child, match_index, child=True):
@@ -386,13 +389,17 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             yield match
         if self._should_include_children or self.private_children:
             children = [x for x in match.children if x.name not in self.ignore_names]
+            for child in children:
+                _link_raw_match(child, raw_match)
             yield from children
 
-    def _post_process_matches(self, matches: list[Match]) -> list[Match]:
+    def _post_process_matches(self, matches: list[Match], raw_matches: list[Match]) -> list[Match]:
         """
         Post process matches with user defined function
         :param matches:
         :type matches:
+        :param raw_matches: Matches found, before any processing
+        :type raw_matches:
         :return:
         :rtype:
         """
@@ -400,11 +407,13 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             positions = _positions_by_end(matches)
             given = list(matches)
             processed: list[Match] = self.post_processor(matches, self)
-            if positions:
+            if raw_matches and processed:
                 processed = list(processed)
                 given_ids = {id(match) for match in given}
-                for match in processed:
-                    if id(match) not in given_ids:
+                new_matches = [match for match in processed if id(match) not in given_ids]
+                _link_raw_matches(new_matches, raw_matches)
+                if positions:
+                    for match in new_matches:
                         _keep_position(match, positions)
             return processed
         return matches
@@ -706,6 +715,45 @@ def _keep_position(match: Match, positions: dict[int, int]) -> None:
     """
     if match._chain_position is None and match.parent is None and match.end in positions:
         match._chain_position = match.end, positions[match.end]
+
+
+def _link_raw_match(match: Match, raw_match: Match) -> None:
+    """
+    Give a match the index of the raw match it was made from, and link its initiator to it.
+    """
+    match.match_index = raw_match.match_index
+    initiator = match.initiator
+    if initiator is not raw_match:
+        initiator._replaced = raw_match
+
+
+def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
+    """
+    Link each new match returned by a post processor to the last raw match that starts at or before it.
+
+    From several patterns, raw matches may start at the same position: the one that goes the furthest is taken.
+    """
+    raw_ids = {id(raw_match) for raw_match in raw_matches}
+    ordered = sorted(raw_matches, key=lambda raw_match: (raw_match.raw_start, next_position(raw_match)))
+    starts = [raw_match.raw_start for raw_match in ordered]
+    for match in matches:
+        initiator = match.initiator
+        raw_match = initiator if id(initiator) in raw_ids else initiator._replaced
+        _link_raw_match(match, raw_match or ordered[max(bisect_right(starts, initiator.raw_start) - 1, 0)])
+
+
+def _keep_cut(match: Match, raw_match: Match, position: int) -> None:
+    """
+    Move the end of a raw match as a validator moved the one of the match that replaced it.
+
+    :param position: where the chain went on after the match, before its validator.
+    """
+    if match.raw_end <= match.start:
+        position = max(position, next_position(raw_match))
+        raw_match.raw_end = raw_match.raw_start
+        raw_match._chain_position = raw_match.raw_end, position
+    elif next_position(match) != position:
+        raw_match.raw_end = match.raw_end
 
 
 def _move_match(match: Match, input_string: str, offset: int) -> None:
