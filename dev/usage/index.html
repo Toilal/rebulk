@@ -1096,7 +1096,8 @@ class of your own that only overrides <code>_match</code>, receives the rest of 
 <dt><code>tags</code></dt>
 <dd>A list of strings qualifying the pattern.</dd>
 <dt><code>value</code></dt>
-<dd>Override the <code>value</code> property of the produced matches. Can be a <code>dict</code> keyed by name.</dd>
+<dd>Override the <code>value</code> property of the produced matches. Can be a <code>dict</code> keyed by name.
+  Only <code>None</code> means no value: <code>0</code>, <code>False</code> and an empty string are kept.</dd>
 <dt><code>validate_all</code> / <code>format_all</code></dt>
 <dd>By default the validator/formatter apply to returned matches only; enable these to
   cover parents and children too.</dd>

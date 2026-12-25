@@ -376,6 +376,7 @@ All patterns accept the following keyword options.
 
 `value`
 : Override the `value` property of the produced matches. Can be a `dict` keyed by name.
+  Only `None` means no value: `0`, `False` and an empty string are kept.
 
 `validate_all` / `format_all`
 : By default the validator/formatter apply to returned matches only; enable these to
