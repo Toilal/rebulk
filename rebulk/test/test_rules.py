@@ -431,7 +431,31 @@ class TestEqualMatches:
         assert len(matches) == 1
         assert matches.named(name, index=0) is held
         assert held.tags == tags
-        assert (copy.name, copy.tags) == ("equal", ["copy"])
+        assert (copy.name, copy.tags) == (name, ["copy"])
+
+    @pytest.mark.parametrize("alone", [True, False])
+    @pytest.mark.parametrize(
+        ("consequence", "expected"),
+        [
+            (AppendTags(["new"]), [("renamed", ["old", "new"])]),
+            (RemoveTags(["old"]), [("renamed", [])]),
+            (RemoveMatch(), []),
+            (RenameMatch("again"), [("again", ["old"])]),
+        ],
+    )
+    def test_consequence_after_the_rename_of_a_copy(
+        self, consequence: Consequence, expected: list[tuple[str, list[str]]], alone: bool
+    ) -> None:
+        class RenameFirst(Rule):
+            def when(self, matches: Matches, context: dict[str, Any] | None) -> Any:
+                copy = Match(0, 2, name="equal")
+                return (copy, copy) if alone else ([copy], [copy])
+
+        RenameFirst.consequence = [RenameMatch("renamed"), consequence]
+        matches = Matches([Match(0, 2, name="equal", tags=["old"])])
+        Rules(RenameFirst).execute_all_rules(matches, {})
+
+        assert [(match.name, match.tags) for match in matches] == expected
 
 
 def test_rule_module() -> None:

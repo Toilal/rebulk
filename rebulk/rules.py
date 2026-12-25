@@ -209,15 +209,13 @@ class RenameMatch(Consequence):
         self.append = AppendMatch()
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
-        removed = self.remove.then(matches, when_response, context)
-        if is_iterable(removed):
-            removed = list(removed)
-            for match in removed:
-                match.name = self.match_name
-        elif removed is not None:
-            removed.name = self.match_name
-        if removed is not None:
-            self.append.then(matches, removed, context)
+        given = list(when_response) if is_iterable(when_response) else [when_response]
+        found = [match for match in given if match in matches]
+        removed = self.remove.then(matches, given, context)
+        # The next consequences of a rule look for the held match with the one given to this one.
+        for match in found + removed:
+            match.name = self.match_name
+        self.append.then(matches, removed, context)
 
 
 class AppendTags(Consequence):
