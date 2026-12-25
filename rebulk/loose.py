@@ -167,12 +167,10 @@ def ensure_dict(param: Any, default_value: Any, default_key: Any = None) -> tupl
     :return:
     :rtype:
     """
-    if not param:
+    if param is None:
         param = default_value
     if not isinstance(param, dict):
-        if param:
-            default_value = param
-        return {default_key: param}, default_value
+        return {default_key: param}, param
     return param, default_value
 
 
