@@ -420,6 +420,7 @@ class Chain(Pattern):
                         chain_part_matches,
                         raw_chain_part_matches,
                         offset,
+                        input_string,
                         current_chain_matches,
                         steps,
                     )
@@ -452,6 +453,7 @@ class Chain(Pattern):
         chain_part_matches: list[Match],
         raw_chain_part_matches: list[Match],
         offset: int,
+        input_string: str,
         current_chain_matches: list[Match],
         steps: list[_ChainStep],
     ) -> int:
@@ -464,7 +466,9 @@ class Chain(Pattern):
 
                 grouped_matches = [] if chain_part.is_hidden else grouped_matches_dict.get(match_index, [])
                 new_steps = self._steps_of(chain_part, grouped_raw_matches, grouped_matches)
-                if chain_part.is_hidden or self._chain_breaker_eval(current_chain_matches + grouped_matches):
+                if chain_part.is_hidden or self._chain_breaker_eval(
+                    current_chain_matches + grouped_matches, input_string
+                ):
                     current_chain_matches.extend(grouped_matches)
                 elif grouped_matches:
                     for step in new_steps:
@@ -525,8 +529,8 @@ class Chain(Pattern):
         match._chain_content = _ChainContent(match, current_chain_matches, steps)
         return match
 
-    def _chain_breaker_eval(self, matches: list[Match]) -> bool:
-        return not self.chain_breaker or not self.chain_breaker(Matches(matches))
+    def _chain_breaker_eval(self, matches: list[Match], input_string: str) -> bool:
+        return not self.chain_breaker or not self.chain_breaker(Matches(matches, input_string))
 
     @staticmethod
     def _group_by_match_index(matches: Iterable[Match]) -> dict[int, list[Match]]:

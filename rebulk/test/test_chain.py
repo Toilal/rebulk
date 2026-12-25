@@ -752,6 +752,20 @@ def test_chain_breaker_defaults2() -> None:
     matches[2].value = 3
 
 
+def test_chain_breaker_finds_holes_in_the_whole_string() -> None:
+    holes: list[list[str | None]] = []
+
+    def chain_breaker(matches: Matches) -> bool:
+        holes.append([hole.raw for hole in matches.holes(seps="-")])
+        return False
+
+    rebulk = Rebulk()
+    rebulk.chain(chain_breaker=chain_breaker).regex(r"\d").regex(r"-\d")
+
+    assert [match.span for match in rebulk.matches("a1-2b-c")] == [(1, 4)]
+    assert holes == [["a", "-2b", "c"], ["a", "b", "c"]]
+
+
 def test_group_by_match_index_sorts_unordered_input() -> None:
     # groupby only groups consecutive equal keys, so _group_by_match_index must
     # sort by match_index first; otherwise unordered matches split (and overwrite)
