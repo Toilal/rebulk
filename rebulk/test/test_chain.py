@@ -1666,6 +1666,14 @@ def test_chain_drops_a_moved_match_with_its_own_repetition(
     assert [m.raw for m in rebulk.matches(input_string)] == expected
 
 
+def test_chain_part_post_processor_returns_none() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex("1", "2", post_processor=lambda matches, pattern: None).string("-")
+
+    assert not rebulk.matches("1")
+    assert [m.span for m in rebulk.matches("1-")] == [(1, 2)]
+
+
 def test_chain_part_post_processor_may_be_a_generator() -> None:
     def generate(matches: list[Match], pattern: Any) -> Iterator[Match]:
         yield from matches

@@ -133,6 +133,11 @@ class TestStringPattern:
 
         assert len(matches) == 0
 
+    def test_post_processor_returns_none(self) -> None:
+        pattern = StringPattern("Abyssinian", post_processor=lambda matches, pattern: None)
+
+        assert pattern.matches(self.input_string) == []
+
 
 class TestRePattern:
     """
