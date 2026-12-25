@@ -939,12 +939,31 @@ def test_chain_shorter_match_counts_the_repetitions_the_validator_of_their_part_
     assert [match.span for match in rebulk.matches("123")] == [(0, 1)]
 
 
-def test_chain_shorter_match_counts_the_matches_of_each_pattern_of_a_part() -> None:
+@pytest.mark.parametrize(
+    ("patterns", "repeater", "input_string", "kept", "expected"),
+    [
+        (("ab", "a"), "2", "abab", "ab", []),
+        (("b", "a"), "{2,}", "abb", "ab", []),
+        (("a", "b"), "{2,}", "aabb", "a", []),
+        (("a", "b"), "{2,}", "aabb", "aa", [(0, 2)]),
+        (("a", "b"), "{2,}", "aabb", "aab", [(0, 3)]),
+    ],
+)
+def test_chain_shorter_match_counts_the_repetitions_of_each_pattern_of_a_part(
+    patterns: tuple[str, ...], repeater: str, input_string: str, kept: str, expected: list[tuple[int, int]]
+) -> None:
     rebulk = Rebulk()
-    chain = rebulk.chain(validator=lambda match: len(match) == 2)
-    chain.regex("b", "a").repeater("{2,}")
+    rebulk.chain(validator=lambda match: match.raw == kept).regex(*patterns).repeater(repeater)
 
-    assert [match.span for match in rebulk.matches("abb")] == [(0, 2)]
+    assert [match.span for match in rebulk.matches(input_string)] == expected
+
+
+def test_chain_shorter_match_counts_the_matches_a_function_returns_in_any_order() -> None:
+    rebulk = Rebulk()
+    chain = rebulk.chain(validator=lambda match: len(match) == 1)
+    chain.functional(lambda string: [(1, 2), (0, 1)] if string == "ab" else None).repeater(2)
+
+    assert not rebulk.matches("ab")
 
 
 @pytest.mark.parametrize("nested", [False, True])
