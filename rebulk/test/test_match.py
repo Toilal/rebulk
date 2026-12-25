@@ -333,8 +333,42 @@ class TestMatchesClass:
         matches.remove(matches[2])
         assert matches.max_end == 3
 
+        matches.append(Match(3, 5))
+        assert matches.max_end == 5
+
         del matches[:]
         assert matches.max_end == 0
+
+    def test_position_lookups_of_a_match_moved_before_any_lookup(self) -> None:
+        first, moved = Match(0, 1), Match(0, 2)
+        matches = Matches([first, moved])
+
+        moved.start, moved.end = 4, 6
+
+        assert matches.next(first) == [moved]
+        assert matches.range() == [first, moved]
+        assert [hole.span for hole in matches.holes()] == [(1, 4)]
+        assert matches.max_end == 6
+
+    def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
+        read = 0
+
+        class CountedMatch(Match):
+            def __getattribute__(self, name: str) -> Any:
+                nonlocal read
+                read += name == "end"
+                return super().__getattribute__(name)
+
+        matches = Matches([CountedMatch(i, i + 1) for i in range(20)])
+        assert matches.max_end == 20
+        read = 0
+
+        matches.reverse()
+        assert [match.start for match in matches] == list(reversed(range(20)))
+        matches.clear()
+
+        assert not matches
+        assert read == 0
 
     @staticmethod
     def _look_up(matches: Matches) -> None:
