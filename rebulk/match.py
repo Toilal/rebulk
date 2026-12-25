@@ -792,11 +792,16 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype: dict
         """
         ret: MatchesDict[Any] = MatchesDict()
+        seen_lists: dict[str | None, list[Any]] = defaultdict(list)
         for match in sorted(self):
             value = match if details else _copy_list(match.value)
             ret.matches[match.name].append(match)
             if not enforce_list and value not in ret.values_list[match.name]:
                 ret.values_list[match.name].append(_copy_list(value))
+            if isinstance(value, list):
+                if value in seen_lists[match.name]:
+                    continue
+                seen_lists[match.name].append(_copy_list(value))
             if match.name in ret:
                 if not first_value:
                     if not isinstance(ret[match.name], list):
