@@ -1422,6 +1422,61 @@ def test_repeated_chain_part_pre_match_processor_returns_a_new_match(
     assert [[c.value for c in m.children.named("digit")] for m in matches] == [list(raw) for raw in expected]
 
 
+def _moved_match(match: Match, start: int, end: int) -> Match:
+    return Match(match.start + start, match.end + end, name="digit", input_string=match.input_string)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("moves", "repeater", "following", "input_string", "expected"),
+    [
+        ((0, -1), "+", None, "1-2-3-", [("1-2-3", ["1", "2", "3"])]),
+        ((0, -1), 2, None, "1-2-3-", [("1-2", ["1", "2"])]),
+        ((0, -1), "{3,}", None, "1-2-3-", [("1-2-3", ["1", "2", "3"])]),
+        ((0, -1), 2, "x", "1-2-x", [("1-2-x", ["1", "2"])]),
+        ((0, -1), "+", None, "1-2- 3-4-", [("1-2", ["1", "2"]), ("3-4", ["3", "4"])]),
+        ((0, -1), "{3,}", None, "1-2- 3-4-", []),
+        ((1, 0), 2, "x", "1-2-x", [("-2-x", ["-", "-"])]),
+        ((1, 1), "+", None, "1-2-3- ", [("-2-3- ", ["-2", "-3", "- "])]),
+        ((0, 1), "+", None, "1-2-3- ", [("1-2-3- ", ["1-2", "2-3", "3- "])]),
+        ((0, 1), 2, None, "1- 2- ", []),
+        ((0, 1), "+", None, "1- 2- ", [("1- ", ["1- "]), ("2- ", ["2- "])]),
+    ],
+)
+def test_repeated_chain_part_goes_on_after_the_match_its_processor_replaced(
+    moves: tuple[int, int],
+    repeater: int | str,
+    following: str | None,
+    input_string: str,
+    expected: list[tuple[str, list[str]]],
+    nested: bool,
+) -> None:
+    def replace(match: Match) -> Match:
+        return _moved_match(match, *moves)
+
+    rebulk = Rebulk()
+    chain = rebulk.chain()
+    if nested:
+        chain.chain(pre_match_processor=replace).regex(r"\d-")
+        chain._chain.parts[0].repeater(repeater)
+    else:
+        chain.regex(r"\d-", pre_match_processor=replace).repeater(repeater)
+    if following:
+        chain.string(following)
+
+    matches = rebulk.matches(input_string)
+    assert [(m.raw, [c.raw for c in m.children.named("digit")]) for m in matches] == expected
+
+
+def test_repeated_chain_part_goes_on_after_a_copy_of_a_shorter_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().regex(
+        r"\d-", pre_match_processor=lambda match: _moved_match(match, 0, -1), post_match_processor=copy.copy
+    ).repeater(2)
+
+    assert [m.raw for m in rebulk.matches("1-2-3-")] == ["1-2"]
+
+
 def test_chain_part_repeats_from_its_first_match() -> None:
     rebulk = Rebulk()
     rebulk.chain().regex(r"\d", name="digit").repeater("+")

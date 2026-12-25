@@ -634,10 +634,13 @@ class ChainPart(BasePattern):
     def _truncate_repeater(
         self, matches: list[Match], input_string: str, start: int, emptied: dict[int, int]
     ) -> list[Match]:
+        def found(match: Match) -> Match:
+            return match.initiator._replaced or match.initiator
+
         def is_gap(position: int, following: Match) -> bool:
             while position in emptied:
                 position = emptied[position]
-            return position < following.initiator.raw_start
+            return position < found(following).raw_start
 
         if not matches:
             return matches
@@ -647,7 +650,7 @@ class ChainPart(BasePattern):
 
         j = 1
         for i in range(len(matches) - 1):
-            if is_gap(next_position(matches[i].initiator), matches[i + 1]):
+            if is_gap(next_position(found(matches[i])), matches[i + 1]):
                 break
             j += 1
         truncated = matches[:j]
