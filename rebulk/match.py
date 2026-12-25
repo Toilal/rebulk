@@ -418,6 +418,13 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 ret.append(match)
         return filter_index(ret, predicate, index)
 
+    def _is_separator(self, position: int, seps: str) -> bool:
+        """
+        Whether the character at position is one of seps. There is none past the end of the input string.
+        """
+        input_string: str = self.input_string  # type: ignore[assignment]
+        return position < len(input_string) and input_string[position] in seps
+
     @overload
     def chain_before(
         self,
@@ -469,7 +476,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 for chain_match in filtered_matches:
                     if chain_match not in chain:
                         chain.append(chain_match)
-            elif self.input_string[i] not in seps:  # type: ignore[index]
+            elif not self._is_separator(i, seps):
                 break
 
         return filter_index(chain, predicate, index)
@@ -525,7 +532,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 for chain_match in filtered_matches:
                     if chain_match not in chain:
                         chain.append(chain_match)
-            elif self.input_string[i] not in seps:  # type: ignore[index]
+            elif not self._is_separator(i, seps):
                 break
 
         return filter_index(chain, predicate, index)
@@ -607,7 +614,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :return:
         :rtype:
         """
-        assert self.input_string if seps else True, "input_string must be defined when using seps parameter"
+        assert self.input_string is not None if seps else True, "input_string must be defined when using seps parameter"
         end = self.max_end if end is None else min(self.max_end, end)
         ret: list[Match] = _BaseMatches._base()
         hole = False
@@ -620,7 +627,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 if not ignore or not ignore(at_index):
                     current.append(at_index)
 
-            if seps and hole and self.input_string and self.input_string[rindex] in seps:
+            if seps and hole and self._is_separator(rindex, seps):
                 hole = False
                 ret[-1].end = rindex
             else:
