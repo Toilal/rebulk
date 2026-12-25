@@ -193,6 +193,7 @@ took: with `children=True` and a group shorter than the pattern, or a processor 
 the rest of this text is still to be found by the next part. To go on after it, set the `raw_end` of the last
 match: in a `validator`, or in the processor on the match it returns, since a `post_match_processor` and a
 `post_processor` are called after the validator.
+This text is then part of the `raw` text of the match, from which its value is made: a `formatter` can remove it.
 
 ```python
 >>> def digit_then(end, **options):
@@ -210,6 +211,9 @@ match: in a `validator`, or in the processor on the match it returns, since a `p
 ...     return True
 >>> digit_then('x', validator=consume_dash)
 [<1-x:(0, 3)>]
+>>> match, = digit_then('x', validator=consume_dash, formatter=lambda raw: int(raw.rstrip('-')))
+>>> match.children[0].raw, match.children[0].value
+('1-', 1)
 
 ```
 
