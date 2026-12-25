@@ -1419,6 +1419,32 @@ def test_chain_part_with_several_patterns_searches_again_the_text_inside_a_match
     assert [m.span for m in match.children.named("digits")] == [(9, 12), (9, 11), (11, 13)]
 
 
+@pytest.mark.parametrize(
+    ("patterns", "repeater", "input_string", "expected"),
+    [
+        ((r"-\d", "-"), None, "-1", [(1, 2)]),
+        ((r"-\d", "-"), 2, "-1", []),
+        ((r"-\d", "-"), "+", "-1-2", [(1, 2), (3, 4)]),
+        (("-", r"-\d"), "+", "-1-2", [(1, 4)]),
+        ((r"-\d", r"\d"), "+", "-12", [(1, 3)]),
+    ],
+)
+def test_chain_part_with_several_patterns_takes_once_a_match_whose_validator_moves_its_start(
+    patterns: tuple[str, str], repeater: int | str | None, input_string: str, expected: list[tuple[int, int]]
+) -> None:
+    def skip_dash(match: Match) -> bool:
+        if len(match) > 1:
+            match.start += 1
+        return match.raw != "-"
+
+    rebulk = Rebulk()
+    part = rebulk.chain().regex(*patterns, validator=skip_dash)
+    if repeater is not None:
+        part.repeater(repeater)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
 def test_chain_part_with_several_functions_takes_their_matches_in_the_order_of_the_string() -> None:
     def ones(string: str) -> list[tuple[int, int]]:
         return [(m.start(), m.end()) for m in re.finditer("1", string)][::-1]

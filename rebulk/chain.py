@@ -595,11 +595,15 @@ class ChainPart(BasePattern):
             for match in (raw_match.initiator for raw_match in raw_matches)
             if match.raw_end <= match.raw_start < next_position(match)
         }
-        # The part goes on after the last match of a repetition, even when it is missing from the matches.
-        several = len(self.pattern.patterns) > 1
-        ends = {match.match_index: next_position(match) for match in raw_matches} if several else {}
-        matches = self._truncate_repeater(matches, start, emptied, ends)
-        raw_matches = self._truncate_repeater(raw_matches, start, emptied, ends)
+        # A repetition of several patterns spans from its first match to the end of the last one, even when these are
+        # missing from the matches.
+        spans: dict[int, tuple[int, int]] = {}
+        if len(self.pattern.patterns) > 1:
+            for match in raw_matches:
+                first, _ = spans.get(match.match_index, (match.raw_start, 0))
+                spans[match.match_index] = min(first, match.raw_start), next_position(match)
+        matches = self._truncate_repeater(matches, start, emptied, spans)
+        raw_matches = self._truncate_repeater(raw_matches, start, emptied, spans)
 
         return matches, raw_matches
 
@@ -659,15 +663,20 @@ class ChainPart(BasePattern):
 
         found = [search(index, start) for index in range(len(pattern.patterns))]
         while any(found):
-            position = min(matches[0].raw_start for matches in found if matches)
+            # Read before the matches are processed: a validator may move a start past the end of the repetition.
+            starts = [matches[0].raw_start if matches else None for matches in found]
+            position = min(found_at for found_at in starts if found_at is not None)
             repetition = [
-                match for matches in found if matches and matches[0].raw_start == position for match in matches
+                match
+                for matches, found_at in zip(found, starts, strict=True)
+                if found_at == position
+                for match in matches
             ]
             yield repetition
             end = max(next_position(repetition[-1]), position + 1)
             found = [
-                search(index, end) if matches and matches[0].raw_start < end else matches
-                for index, matches in enumerate(found)
+                matches if found_at is None or found_at >= end else search(index, end)
+                for index, (matches, found_at) in enumerate(zip(found, starts, strict=True))
             ]
 
     def _leading_matches(
@@ -693,19 +702,19 @@ class ChainPart(BasePattern):
         return matches, raw_matches
 
     def _truncate_repeater(
-        self, matches: list[Match], start: int, emptied: dict[int, int], ends: dict[int, int]
+        self, matches: list[Match], start: int, emptied: dict[int, int], spans: dict[int, tuple[int, int]]
     ) -> list[Match]:
-        def found(match: Match) -> Match:
-            return match.initiator._replaced or match.initiator
+        def span(match: Match) -> tuple[int, int]:
+            found = match.initiator._replaced or match.initiator
+            return spans.get(match.match_index) or (found.raw_start, next_position(found))
 
         def position_after(match: Match) -> int:
-            end = ends.get(match.match_index)
-            return max(next_position(found(match)) if end is None else end, match.initiator._merged_position or 0)
+            return max(span(match)[1], match.initiator._merged_position or 0)
 
         def is_gap(position: int, following: Match) -> bool:
             while position in emptied:
                 position = emptied[position]
-            return position < found(following).raw_start
+            return position < span(following)[0]
 
         if not matches:
             return matches
