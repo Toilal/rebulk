@@ -721,7 +721,7 @@ def _move_match(match: Match, input_string: str, offset: int) -> None:
     if match._chain_position is not None:
         end, position = match._chain_position
         match._chain_position = end + offset, position + offset
-    for step in match._chain_steps:
+    for step in match._chain_content.steps if match._chain_content else ():
         if step.position is not None:
             step.position += offset
     if match.children:
