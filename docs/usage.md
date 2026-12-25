@@ -188,6 +188,30 @@ searched inside it.
 A chain nested in another one is a single match. When several patterns match at the position of its last
 repetition, the outer chain goes on after the one that goes the furthest, whatever their order.
 
+The outer chain goes on from the end of the last match of the nested chain, not after all the text its last part
+took: with `children=True` and a group shorter than the pattern, or a processor that returns a shorter match,
+the rest of this text is still to be found by the next part. To go on after it, set the `raw_end` of the last
+match in a `validator`.
+
+```python
+>>> def digit_then(end, **options):
+...     r = Rebulk()
+...     outer = r.chain()
+...     outer.chain().regex(r'(\d)-', children=True, **options)
+...     outer.string(end)
+...     return r.matches("1-x")
+>>> digit_then('x')
+[]
+>>> digit_then('-x')
+[<1-x:(0, 3)>]
+>>> def consume_dash(match):
+...     match.raw_end = match.end + 1
+...     return True
+>>> digit_then('x', validator=consume_dash)
+[<1-x:(0, 3)>]
+
+```
+
 A chain part may stop searching once its repeater is full or a match does not directly
 follow the previous one: do not rely on its `validator`, `formatter`, `pre_match_processor` or
 `post_match_processor` being called for every match in the string. Only a part with a

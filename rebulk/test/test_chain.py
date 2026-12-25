@@ -2334,6 +2334,18 @@ def test_nested_chain_goes_on_from_the_raw_end_of_its_last_part() -> None:
     assert (nested.raw_start, nested.raw_end) == (0, 1)
 
 
+def test_nested_chain_goes_on_from_the_end_of_a_group_shorter_than_its_pattern() -> None:
+    def results(end: str) -> list[tuple[int, int]]:
+        rebulk = Rebulk()
+        outer = rebulk.chain()
+        outer.chain().regex(r"(\d)-", children=True)
+        outer.string(end)
+        return [match.span for match in rebulk.matches("1-x")]
+
+    assert results("x") == []
+    assert results("-x") == [(0, 3)]
+
+
 def test_nested_chain_repeats_from_the_raw_end_of_its_last_part() -> None:
     rebulk = Rebulk()
     outer = rebulk.chain()
