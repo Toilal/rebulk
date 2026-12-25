@@ -344,6 +344,34 @@ All patterns accept the following keyword options.
 
 ```
 
+### Post processor example
+
+A new match returned by a `post_processor` becomes the parent of the children it holds, except those the
+processor was given and did not return: they keep the replaced match as their parent. A processor that leaves
+these children out sets their `parent` itself.
+
+```python
+>>> import copy
+>>> def copy_parents(matches, pattern):
+...     return [copy.copy(match) for match in matches if not match.parent]
+>>> def copy_and_link_parents(matches, pattern):
+...     copies = copy_parents(matches, pattern)
+...     for match in copies:
+...         for child in match.children:
+...             child.parent = match
+...     return copies
+>>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_parents).matches("12")
+>>> [child.parent is match for child in match.children]
+[False, False]
+>>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_and_link_parents).matches("12")
+>>> [child.parent is match for child in match.children]
+[True, True]
+
+```
+
+A processor that copies the children too sets the `parent` of their copies, and puts these copies in the
+`children` of the copy of their parent.
+
 ### Defaults
 
 `defaults(**kwargs)` sets options applied to every subsequent pattern, while

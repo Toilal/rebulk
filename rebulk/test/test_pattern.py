@@ -9,7 +9,7 @@ from typing import Any, cast
 
 import pytest
 
-from ..match import Match
+from ..match import Match, Matches
 from ..pattern import FunctionalPattern, Pattern, RePattern, StringPattern
 from ..rebulk import Rebulk
 from ..remodule import REGEX_ENABLED
@@ -159,6 +159,42 @@ class TestStringPattern:
 
         assert [match.span for match in rebulk.matches("12")] == [(0, 2), (0, 1), (1, 2)]
         assert [match.span for match in rebulk.matches("ab-")] == [(0, 3), (0, 2), (0, 1), (1, 2), (2, 3)]
+
+    def test_post_processor_links_the_copies_of_parents_and_children(self) -> None:
+        def copy_and_link_all(matches: list[Match], pattern: Pattern) -> list[Match]:
+            copies = {id(match): copy.copy(match) for match in matches}
+            for match in matches:
+                copied = copies[id(match)]
+                if match.parent:
+                    copied.parent = copies[id(match.parent)]
+                if match.children:
+                    copied.children = Matches([copies[id(child)] for child in match.children], match.input_string)
+            return list(copies.values())
+
+        def links(input_string: str, **options: Any) -> list[Any]:
+            rebulk = Rebulk().regex(r"(\d)(\d)", every=True, **options)
+            outer: Any = rebulk.chain(every=True)
+            outer.chain(every=True, **options).regex(r"[a-z]").repeater("+")
+            outer.string("-")
+            matches = rebulk.matches(input_string)
+            indexes = {id(match): index for index, match in enumerate(matches)}
+            return [
+                (match.span, match.parent and indexes[id(match.parent)], [indexes[id(c)] for c in match.children])
+                for match in matches
+            ]
+
+        plain = links("12", post_processor=copy_and_link_all)
+        assert plain == links("12") == [((0, 2), None, [1, 2]), ((0, 1), 0, []), ((1, 2), 0, [])]
+
+        nested = links("ab-", post_processor=copy_and_link_all)
+        assert nested == links("ab-")
+        assert [(span, parent) for span, parent, _ in nested] == [
+            ((0, 3), None),
+            ((0, 1), 3),
+            ((1, 2), 3),
+            ((0, 2), 0),
+            ((2, 3), 0),
+        ]
 
     def test_post_processor_returns_none(self) -> None:
         pattern = StringPattern("Abyssinian", post_processor=lambda matches, pattern: None)
