@@ -363,6 +363,44 @@ class TestMatchesClass:
         assert matches.named("new") == matches.tagged("new") == [added]
         assert matches.starting(3) == matches.ending(5) == matches.at_index(4) == [added]
 
+    def test_lookups_after_an_insertion_before_others(self) -> None:
+        first, last, inserted = (Match(0, 2, value=value, name="name", tags=["tag"]) for value in "abc")
+        for index, expected in (
+            (0, [inserted, first, last]),
+            (-1, [first, inserted, last]),
+            (2, [first, last, inserted]),
+        ):
+            matches = Matches([first, last])
+            self._look_up(matches)
+
+            matches.insert(index, inserted)
+
+            assert list(matches) == expected
+            assert matches.named("name") == matches.tagged("tag") == expected
+            assert matches.starting(0) == matches.ending(2) == matches.at_index(1) == expected
+
+    def test_appending_does_not_build_the_lookups_again(self) -> None:
+        matches = Matches([Match(0, 2, name="kept", tags=["kept"])])
+
+        def lookups() -> list[int]:
+            return [
+                id(lookup)
+                for lookup in (
+                    matches._name_dict,
+                    matches._tag_dict,
+                    matches._start_dict,
+                    matches._end_dict,
+                    matches._index_dict,
+                )
+            ]
+
+        built = lookups()
+
+        matches.append(Match(3, 5))
+        matches.extend([Match(5, 6), Match(6, 7)])
+
+        assert lookups() == built
+
     @pytest.mark.parametrize("index", [1, slice(1, 2)])
     def test_lookups_after_a_replacement(self, index: int | slice) -> None:
         kept = Match(0, 2, name="kept", tags=["kept"])

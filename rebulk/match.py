@@ -115,7 +115,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     A custom list[Match] that automatically maintains name, tag, start and end lookup structures.
 
     Each one is built at its first lookup and follows the matches added, replaced and removed. A match changed after a
-    lookup is still found by it under its former position, name and tags, until a match is removed or replaced.
+    lookup is still found by it under its former position, name and tags, until a match is removed, replaced or
+    inserted before others.
     """
 
     _base = list
@@ -991,6 +992,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         return self._delegate.__repr__()
 
     def insert(self, index: int, value: Match) -> None:
+        if index < len(self._delegate):
+            self._drop_lookups()
         self._delegate.insert(index, value)
         self._add_match(value)
 
