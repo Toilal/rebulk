@@ -191,7 +191,8 @@ repetition, the outer chain goes on after the one that goes the furthest, whatev
 The outer chain goes on from the end of the last match of the nested chain, not after all the text its last part
 took: with `children=True` and a group shorter than the pattern, or a processor that returns a shorter match,
 the rest of this text is still to be found by the next part. To go on after it, set the `raw_end` of the last
-match in a `validator`.
+match: in a `validator`, or in the processor on the match it returns, since a `post_match_processor` and a
+`post_processor` are called after the validator.
 
 ```python
 >>> def digit_then(end, **options):
