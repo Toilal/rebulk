@@ -567,6 +567,15 @@ class TestMatchesClass:
         assert matches.at_span((0, 3), 3) is None
         assert [id(match) for match in matches.at_span((1, 3))] == [id(first), id(second), id(wide), id(last)]
 
+    def test_at_an_empty_span(self) -> None:
+        before, across, after = Match(0, 3), Match(2, 5), Match(3, 6)
+        matches = Matches([before, across, after])
+
+        assert matches.at_span((3, 3)) == matches.at_match(Match(3, 3)) == [across, after]
+        assert matches.at_span((0, 0)) == [before]
+        assert matches.at_span((6, 6)) == []
+        assert matches.at_span((2, 4)) == matches.at_match(Match(2, 4)) == [before, across, after]
+
     def test_conflicting_asks_its_predicate_once_about_each_other_match(self) -> None:
         first, second, last = Match(0, 4), Match(0, 4), Match(1, 5)
         matches = Matches([first, second, last])
