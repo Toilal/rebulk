@@ -220,7 +220,7 @@ class _ChainContent:
         self.dropped = 0
         self._children = None
         parts = [list(part_steps) for _, part_steps in itertools.groupby(steps, lambda step: id(step.part))]
-        # Several patterns of a part may give their matches in another order than the one of the string.
+        # A function may return its matches in any order.
         order = [
             step
             for part_steps in reversed(parts)
@@ -228,7 +228,7 @@ class _ChainContent:
         ]
         for rank, step in enumerate(order):
             step.rank = rank
-        indexes = {id(step): index for index, step in enumerate(steps)}
+        indexes = {id(step): index for index, step in enumerate(_by_position(steps))}
         left: list[tuple[int, int, int | None] | None] = []
         start, end = len(self._match.input_string or ""), -1
         last: tuple[int, int | None] = (-1, None)
@@ -250,7 +250,7 @@ class _ChainContent:
         """
         Count the steps to drop, in order, before a part has fewer repetitions than its repeater asks for.
 
-        Repetitions are counted by index, as the repeater does: each pattern of a part has its own indexes.
+        Repetitions are counted by index, as the repeater does: several patterns may match in the same one.
         """
         droppable = 0
         for part, part_steps in itertools.groupby(order, lambda step: step.part):
@@ -262,6 +262,14 @@ class _ChainContent:
                 # A function may return its matches in any order: the last index alone is not enough.
                 return droppable - max(required, next(enough))
         return droppable
+
+
+def _by_position(steps: list[_ChainStep]) -> list[_ChainStep]:
+    """
+    Sort the steps that belong to the same repetition by the position where they end, whatever their declaration order.
+    """
+    repetitions = itertools.groupby(steps, lambda step: (id(step.part), step.match_index))
+    return [step for _, repetition in repetitions for step in sorted(repetition, key=lambda step: step.offset)]
 
 
 def _is_searched_as_chain(pattern: Pattern) -> bool:
@@ -465,7 +473,7 @@ class Chain(Pattern):
         start = min(match.start for match in current_chain_matches)
         end = max(match.end for match in current_chain_matches)
         match = cast("Match", call(Match, start, end, pattern=self, input_string=input_string, **self._match_kwargs))
-        positions = [step.position for step in steps if step.position is not None]
+        positions = [step.position for step in _by_position(steps) if step.position is not None]
         match._chain_position = (end, positions[-1]) if positions else None
         match._chain_content = _ChainContent(match, current_chain_matches, steps)
         return match
@@ -571,9 +579,8 @@ class ChainPart(BasePattern):
         They may be already found, by a search from a position before this one.
         """
         if self._needs_every_match:
-            matches, raw_matches = self.pattern._matches_from(
-                input_string, start if searched_from is None else searched_from, context
-            )
+            search = self.pattern._matches_from if len(self.pattern.patterns) == 1 else self._matches_of_patterns
+            matches, raw_matches = search(input_string, start if searched_from is None else searched_from, context)
         else:
             if found is None and _is_searched_as_chain(self.pattern) and not self._is_chain_start:
                 leading = _LeadingParts(input_string, context)
@@ -588,8 +595,11 @@ class ChainPart(BasePattern):
             for match in (raw_match.initiator for raw_match in raw_matches)
             if match.raw_end <= match.raw_start < next_position(match)
         }
-        matches = self._truncate_repeater(matches, input_string, start, emptied)
-        raw_matches = self._truncate_repeater(raw_matches, input_string, start, emptied)
+        # The part goes on after the last match of a repetition, even when it is missing from the matches.
+        several = len(self.pattern.patterns) > 1
+        ends = {match.match_index: next_position(match) for match in raw_matches} if several else {}
+        matches = self._truncate_repeater(matches, start, emptied, ends)
+        raw_matches = self._truncate_repeater(raw_matches, start, emptied, ends)
 
         return matches, raw_matches
 
@@ -598,7 +608,7 @@ class ChainPart(BasePattern):
         """
         Check if matches of this part depend on the ones the chain drops.
 
-        The processors are given all of them, and indexes start again for each pattern.
+        The processors are given all of them.
         """
         pattern = self.pattern
         return bool(
@@ -607,6 +617,58 @@ class ChainPart(BasePattern):
             or pattern.pre_match_processor
             or pattern.post_match_processor
         )
+
+    def _matches_of_patterns(
+        self, input_string: str, start: int, context: dict[str, Any] | None
+    ) -> tuple[list[Match], list[Match]]:
+        """
+        Computes all matches and raw matches of several patterns, with the index of their repetition of the part.
+        """
+        matches: list[Match] = []
+        raw_matches: list[Match] = []
+        for match_index, repetition in enumerate(self._repetitions(input_string, start, context)):
+            raw_matches.extend(repetition)
+            for match in repetition:
+                matches.extend(self.pattern._process_matches(match, match_index))
+        return self.pattern._post_process_matches(matches, raw_matches), raw_matches
+
+    def _repetitions(self, input_string: str, start: int, context: dict[str, Any] | None) -> Iterator[list[Match]]:
+        """
+        Computes unprocessed matches of several patterns, one repetition at a time: all the ones found at the first
+        position where any pattern matches, from the end of the previous repetition.
+
+        This end is read once the matches given are processed, since a validator may move it.
+        """
+        pattern = self.pattern
+
+        def by_start(matches: Iterable[Match]) -> Iterator[tuple[int, Iterator[Match]]]:
+            return itertools.groupby(matches, lambda match: match.raw_start)
+
+        # A function is only called once: it returns all its matches, in any order.
+        returned = [
+            by_start(sorted(pattern._match_from(base, input_string, start, context), key=lambda match: match.raw_start))
+            for base in (pattern.patterns if _depends_on_start(pattern) else ())
+        ]
+
+        def search(index: int, position: int) -> list[Match]:
+            if returned:
+                return next((list(found) for found_at, found in returned[index] if found_at >= position), [])
+            # Going on with the previous search would miss a match that starts inside the last one it gave.
+            matches = pattern._match_from(pattern.patterns[index], input_string, position, context)
+            return list(itertools.islice((match for match in matches if match.raw_start >= position), 1))
+
+        found = [search(index, start) for index in range(len(pattern.patterns))]
+        while any(found):
+            position = min(matches[0].raw_start for matches in found if matches)
+            repetition = [
+                match for matches in found if matches and matches[0].raw_start == position for match in matches
+            ]
+            yield repetition
+            end = max(next_position(repetition[-1]), position + 1)
+            found = [
+                search(index, end) if matches and matches[0].raw_start < end else matches
+                for index, matches in enumerate(found)
+            ]
 
     def _leading_matches(
         self, found: Iterator[Match], input_string: str, start: int
@@ -631,13 +693,14 @@ class ChainPart(BasePattern):
         return matches, raw_matches
 
     def _truncate_repeater(
-        self, matches: list[Match], input_string: str, start: int, emptied: dict[int, int]
+        self, matches: list[Match], start: int, emptied: dict[int, int], ends: dict[int, int]
     ) -> list[Match]:
         def found(match: Match) -> Match:
             return match.initiator._replaced or match.initiator
 
         def position_after(match: Match) -> int:
-            return max(next_position(found(match)), match.initiator._merged_position or 0)
+            end = ends.get(match.match_index)
+            return max(next_position(found(match)) if end is None else end, match.initiator._merged_position or 0)
 
         def is_gap(position: int, following: Match) -> bool:
             while position in emptied:

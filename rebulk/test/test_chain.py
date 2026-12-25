@@ -944,13 +944,13 @@ def test_chain_shorter_match_counts_the_repetitions_the_validator_of_their_part_
     ("patterns", "repeater", "input_string", "kept", "expected"),
     [
         (("ab", "a"), "2", "abab", "ab", []),
-        (("b", "a"), "{2,}", "abb", "ab", []),
+        (("b", "a"), "{2,}", "abb", "ab", [(0, 2)]),
         (("a", "b"), "{2,}", "aabb", "a", []),
         (("a", "b"), "{2,}", "aabb", "aa", [(0, 2)]),
         (("a", "b"), "{2,}", "aabb", "aab", [(0, 3)]),
     ],
 )
-def test_chain_shorter_match_counts_the_repetitions_of_each_pattern_of_a_part(
+def test_chain_shorter_match_counts_the_repetitions_of_a_part_with_several_patterns(
     patterns: tuple[str, ...], repeater: str, input_string: str, kept: str, expected: list[tuple[int, int]]
 ) -> None:
     rebulk = Rebulk()
@@ -1091,10 +1091,29 @@ def test_nested_chain_goes_on_after_the_text_of_the_pattern_that_ends_it(
 ) -> None:
     rebulk = Rebulk()
     outer = rebulk.chain()
-    outer.chain().regex(*patterns, validator=_trim_dash)
+    outer.chain().regex(*patterns, validator=_trim_dash).repeater("+")
     outer.string("c")
 
     assert [match.span for match in rebulk.matches(input_string)] == expected
+
+
+@pytest.mark.parametrize(
+    ("patterns", "expected"), [(("b-", "a-"), [(2, 5)]), (("a-b-", "a-"), [(0, 5)]), (("a-b-", "a"), [(0, 5)])]
+)
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("shortened", [False, True])
+def test_nested_chain_goes_on_from_the_same_position_whatever_the_order_of_its_patterns(
+    patterns: tuple[str, ...], expected: list[tuple[int, int]], reverse: bool, shortened: bool
+) -> None:
+    rebulk = Rebulk()
+    outer = rebulk.chain()
+    nested = outer.chain(validator=lambda match: match.end < 4)
+    nested.regex(*(reversed(patterns) if reverse else patterns), validator=_trim_dash)
+    if shortened:
+        nested.regex("b-c").repeater("?")
+    outer.string("c")
+
+    assert [match.span for match in rebulk.matches("a-b-c")] == expected
 
 
 def _return_new_match(match: Match) -> Match:
@@ -1354,6 +1373,64 @@ def test_chain_part_with_several_patterns() -> None:
     assert [(m.raw, [c.value for c in m.children.named("digit")]) for m in rebulk.matches("a12")] == [
         ("a12", ["1", "2"])
     ]
+
+
+@pytest.mark.parametrize("options", [{}, {"post_processor": lambda matches, pattern: matches}])
+@pytest.mark.parametrize(
+    ("patterns", "repeater", "input_string", "expected"),
+    [
+        (("1", "2"), 2, "a12", [(0, 3)]),
+        (("1", "2"), 2, "a1", []),
+        (("1", "2"), 2, "a1122", [(0, 3)]),
+        (("1", "2"), "{,3}", "a1122", [(0, 4)]),
+        (("1", "2"), "+", "a21", [(0, 3)]),
+        (("1", "2"), "+", "a1212", [(0, 5)]),
+        (("1", "2"), "+", "a1-2", [(0, 2)]),
+        (("1", "2"), None, "a12", [(0, 2)]),
+        (("1", "2"), None, "a21", [(0, 2)]),
+        (("1", "2"), "{1,2}", "a12", [(0, 3)]),
+        (("12", "1"), 2, "a12", []),
+        (("12", "2"), "+", "a1222", [(0, 5)]),
+        (("121", "21", "12"), "+", "a1212", [(0, 5)]),
+        (("121", "12"), "+", "a12121", [(0, 6)]),
+    ],
+)
+def test_chain_part_with_several_patterns_counts_its_repetitions(
+    patterns: tuple[str, ...],
+    repeater: int | str | None,
+    input_string: str,
+    expected: list[tuple[int, int]],
+    options: dict[str, Any],
+) -> None:
+    rebulk = Rebulk()
+    part = rebulk.chain().string("a").string(*patterns, **options)
+    if repeater is not None:
+        part.repeater(repeater)
+
+    assert [m.span for m in rebulk.matches(input_string)] == expected
+
+
+def test_chain_part_with_several_patterns_searches_again_the_text_inside_a_match() -> None:
+    rebulk = Rebulk()
+    rebulk.chain().string("a").string("121", "12", name="digits").repeater("+").string("x")
+
+    (match,) = rebulk.matches("a12121x a1212x")
+    assert match.span == (8, 14)
+    assert [m.span for m in match.children.named("digits")] == [(9, 12), (9, 11), (11, 13)]
+
+
+def test_chain_part_with_several_functions_takes_their_matches_in_the_order_of_the_string() -> None:
+    def ones(string: str) -> list[tuple[int, int]]:
+        return [(m.start(), m.end()) for m in re.finditer("1", string)][::-1]
+
+    def twos(string: str) -> list[tuple[int, int]]:
+        return [span for m in re.finditer("2", string) for span in (m.span(), (m.start(), m.end() + 1))]
+
+    rebulk = Rebulk()
+    rebulk.chain().string("a").functional(ones, twos, name="digit").repeater(3)
+
+    (match,) = rebulk.matches("a1231")
+    assert [m.span for m in match.children.named("digit")] == [(1, 2), (2, 3), (2, 4), (4, 5)]
 
 
 def test_chain_part_refuses_its_first_match() -> None:
@@ -2291,8 +2368,8 @@ def test_chain_part_repeats_when_its_processor_returns_new_matches(
         ([r"\d-?|-"], "-+", "1-2", [[(0, 1), (2, 3)]]),
         ([r"\d-?|-"], "-+", "1--2", [[(0, 1)]]),
         ([r"\d-?", r"(?<=\d)-+"], "-+", "1--2", [[(0, 1)], [(3, 4)]]),
-        ([r"\d", r"\d-"], r"\d-", "1-2", [[(0, 1)], [(2, 3)]]),
-        ([r"\d", r"\d-"], r"\d-", "1-2-3", [[(0, 1)], [(2, 3)], [(4, 5)]]),
+        ([r"\d", r"\d-"], r"\d-", "1-2", [[(0, 1), (2, 3)]]),
+        ([r"\d", r"\d-"], r"\d-", "1-2-3", [[(0, 1), (2, 3), (4, 5)]]),
     ],
 )
 def test_chain_part_stops_at_the_text_of_a_refused_repetition(
@@ -2334,11 +2411,14 @@ def test_chain_part_repeats_when_its_processor_returns_new_children(
 
 
 @pytest.mark.parametrize("options", _COPYING_PROCESSORS)
-def test_chain_part_new_match_goes_on_after_the_text_its_pattern_consumed(options: dict[str, Any]) -> None:
+@pytest.mark.parametrize(("patterns", "expected"), [((r"\d", r"\d-"), [(0, 3)]), ((r"\d-", r"\d"), [(0, 1), (2, 3)])])
+def test_chain_part_new_match_goes_on_after_the_text_its_pattern_consumed(
+    patterns: tuple[str, str], expected: list[tuple[int, int]], options: dict[str, Any]
+) -> None:
     rebulk = Rebulk()
-    rebulk.chain().regex(r"\d-", r"\d", validator=_consume_dash, **options).repeater("+")
+    rebulk.chain().regex(*patterns, validator=_consume_dash, **options).repeater("+")
 
-    assert [m.span for m in rebulk.matches("1-2-")] == [(0, 3)]
+    assert [m.span for m in rebulk.matches("1-2-")] == expected
 
 
 @pytest.mark.parametrize("options", _COPYING_PROCESSORS)
