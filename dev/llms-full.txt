@@ -442,6 +442,39 @@ All patterns accept the following keyword options.
 
 ```
 
+### Post processor example
+
+A new match returned by a `post_processor` becomes the parent of the children it holds whose parent was given to
+the processor and not returned; when several new matches hold the same children, the last one does. But the
+children that the processor was given too, and did not return, keep the replaced match as their parent: a
+processor that leaves them out sets their `parent` itself.
+
+```python
+>>> import copy
+>>> def copy_parents(matches, pattern):
+...     return [copy.copy(match) for match in matches if not match.parent]
+>>> def copy_and_link_parents(matches, pattern):
+...     for match in matches:
+...         if not match.parent:
+...             copied = copy.copy(match)
+...             for child in copied.children:
+...                 if child.parent is match:
+...                     child.parent = copied
+...             yield copied
+>>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_parents).matches("12")
+>>> [child.parent is match for child in match.children]
+[False, False]
+>>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_and_link_parents).matches("12")
+>>> [child.parent is match for child in match.children]
+[True, True]
+
+```
+
+The `children` of a chain also hold those of its nested chains, whose parent is the match of the nested chain.
+
+A processor that copies the children too sets, on each copy, `parent` to the copy of its parent, and `children`
+to a `Matches` of the copies of its children.
+
 ### Defaults
 
 `defaults(**kwargs)` sets options applied to every subsequent pattern, while
