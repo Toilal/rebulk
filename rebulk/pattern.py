@@ -349,6 +349,7 @@ class Pattern(BasePattern, metaclass=ABCMeta):
             if ret is not None:
                 if ret and ret is not match:
                     _link_raw_match(ret, match._replaced or match)
+                    _adopt_children(ret, match)
                     if positions:
                         _keep_position(ret, positions)
                 return ret
@@ -726,6 +727,15 @@ def _link_raw_match(match: Match, raw_match: Match) -> None:
     initiator = match.initiator
     if initiator is not raw_match:
         initiator._replaced = raw_match
+
+
+def _adopt_children(match: Match, replaced: Match) -> None:
+    """
+    Make a match the parent of its children that still have the match it replaces as their parent.
+    """
+    for child in match._children or ():
+        if child.parent is replaced:
+            child.parent = match
 
 
 def _link_raw_matches(matches: list[Match], raw_matches: list[Match]) -> None:
