@@ -6,6 +6,7 @@ Various utilities functions
 from __future__ import annotations
 
 from collections.abc import Container, Iterable, Iterator, MutableSet
+from functools import lru_cache
 from types import GeneratorType
 from typing import Any, TypeVar
 
@@ -23,6 +24,10 @@ def _lower(string: str) -> str:
     if len(lowered) != len(string):
         return string.replace("İ", "i").lower()
     return lowered
+
+
+# A chain searches the same string at each of its attempts.
+_lower_input = lru_cache(maxsize=1)(_lower)
 
 
 def find_all(
@@ -74,7 +79,7 @@ def find_all(
         return
     if ignore_case:
         sub = _lower(sub)
-        string = _lower(string)
+        string = _lower_input(string)
         if not sub.isascii():
             # str.lower() gives a capital sigma its final form at the end of a word only.
             sub = sub.replace("ς", "σ")  # noqa: RUF001
