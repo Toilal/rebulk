@@ -411,6 +411,28 @@ class TestEqualMatches:
         assert len(matches) == 1
         assert matches[0] is equal[0]
 
+    @pytest.mark.parametrize("alone", [True, False])
+    @pytest.mark.parametrize(
+        ("consequence", "name", "tags"),
+        [
+            (AppendTags(["new"]), "equal", ["old", "other", "new"]),
+            (RemoveTags(["old"]), "equal", ["other"]),
+            (RenameMatch("renamed"), "renamed", ["old", "other"]),
+        ],
+    )
+    def test_change_the_held_match_equal_to_a_copy(
+        self, consequence: Consequence, name: str, tags: list[str], alone: bool
+    ) -> None:
+        held = Match(0, 2, name="equal", tags=["old", "other"], private=True)
+        copy = Match(0, 2, name="equal", tags=["copy"])
+        matches = Matches([held])
+        consequence.then(matches, copy if alone else [copy, copy], None)
+
+        assert len(matches) == 1
+        assert matches.named(name, index=0) is held
+        assert held.tags == tags
+        assert (copy.name, copy.tags) == ("equal", ["copy"])
+
 
 def test_rule_module() -> None:
     rules = Rules(rm)
