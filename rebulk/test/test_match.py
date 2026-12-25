@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from ..formatters import formatters
+from ..key import Key
 from ..match import Markers, Match, Matches
 from ..pattern import RePattern, StringPattern
 from ..rebulk import Rebulk
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from typing_extensions import assert_type
+
+
+@dataclass
+class _AbsentField:
+    absent: int = 0
 
 
 class TestMatchClass:
@@ -180,6 +189,34 @@ class TestMatchesClass:
         end = matches.named("end")
         assert len(end) == 1
         assert end[0] == self.match4
+
+    @pytest.mark.parametrize(
+        "look_up",
+        [
+            lambda matches: matches.named("absent"),
+            lambda matches: matches[Key("absent", int)],
+            lambda matches: matches.all(Key("absent", int)),
+            lambda matches: matches.to(_AbsentField),
+            lambda matches: matches.tagged("absent"),
+        ],
+        ids=["named", "key", "all", "to", "tagged"],
+    )
+    def test_looking_up_an_absent_entry_does_not_add_it(self, look_up: Callable[[Matches], object]) -> None:
+        matches = Matches([Match(0, 1, name="name", tags=["tag"])])
+
+        look_up(matches)
+
+        assert list(matches.names) == ["name"]
+        assert list(matches.tags) == ["tag"]
+
+    def test_removing_the_last_match_of_a_name_and_a_tag(self) -> None:
+        last = Match(1, 2, name="last", tags=["last"])
+        matches = Matches([Match(0, 1, name="kept", tags=["kept"]), last])
+        assert list(matches.names) == list(matches.tags) == ["kept", "last"]
+
+        matches.remove(last)
+
+        assert list(matches.names) == list(matches.tags) == ["kept"]
 
     def test_base(self) -> None:
         matches = Matches()
