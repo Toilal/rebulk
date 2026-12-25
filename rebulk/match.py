@@ -79,6 +79,10 @@ def _contradicts(hint: Any, declared: type) -> bool:
     return not (issubclass(element, declared) or issubclass(declared, element))
 
 
+def _copy_list(value: Any) -> Any:
+    return copy.copy(value) if isinstance(value, list) else value
+
+
 class MatchesDict(OrderedDict[str | None, _V]):
     """
     A custom dict with matches property.
@@ -799,10 +803,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         """
         ret: MatchesDict[Any] = MatchesDict()
         for match in sorted(self):
-            value = match if details else match.value
+            value = match if details else _copy_list(match.value)
             ret.matches[match.name].append(match)
             if not enforce_list and value not in ret.values_list[match.name]:
-                ret.values_list[match.name].append(value)
+                ret.values_list[match.name].append(_copy_list(value))
             if match.name in ret:
                 if not first_value:
                     if not isinstance(ret[match.name], list):
