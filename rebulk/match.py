@@ -556,22 +556,6 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     return lindex
         return 0
 
-    def _hole_end(self, position: int, ignore: Callable[[Match], Any] | None = None) -> int:
-        """
-        Retrieves the end of hole index from position.
-        :param position:
-        :type position:
-        :param ignore:
-        :type ignore:
-        :return:
-        :rtype:
-        """
-        for rindex in range(position, self.max_end):
-            for starting in self.starting(rindex):
-                if not ignore or not ignore(starting):
-                    return rindex
-        return self.max_end
-
     @overload
     def holes(
         self,
@@ -627,7 +611,6 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         end = self.max_end if end is None else min(self.max_end, end)
         ret: list[Match] = _BaseMatches._base()
         hole = False
-        rindex = start
 
         loop_start = self._hole_start(start, ignore)
 
@@ -652,9 +635,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     hole = False
                     ret[-1].end = rindex
 
-        if ret and hole:
-            # go the the next starting element ...
-            ret[-1].end = min(self._hole_end(rindex, ignore), end)
+        if hole:
+            ret[-1].end = end
         # The search begins before start, so a hole may close without reaching past it.
         ret = [hole_match for hole_match in ret if hole_match.end > hole_match.start]
         return filter_index(ret, predicate, index)
