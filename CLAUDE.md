@@ -9,7 +9,7 @@ Rebulk is a Python library for performing advanced string matching using composa
 ## Common Commands
 
 This project is managed with [uv](https://docs.astral.sh/uv/). Tooling lives in the
-`dev` dependency group; `regex` is the optional `native` extra. Dependencies are pinned in `uv.lock`.
+`dev` dependency group, which needs Python 3.11+; `regex` is the optional `native` extra. Dependencies are pinned in `uv.lock`.
 
 ```bash
 # Sync the dev environment (creates .venv from uv.lock, with the regex backend)
