@@ -31,6 +31,9 @@ from .loose import ensure_list, filter_index
 from .utils import is_iterable
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
+    from .chain import _ChainContent
     from .debug import Frame
 
 T = TypeVar("T")
@@ -63,6 +66,15 @@ def _element_type(hint: Any) -> type | None:
     return None
 
 
+def _is_list_hint(hint: Any) -> bool:
+    """Recognize list annotations, including an Optional wrapper."""
+    origin = get_origin(hint)
+    if origin is Union or origin is UnionType:
+        non_none = [arg for arg in get_args(hint) if arg is not type(None)]
+        return len(non_none) == 1 and _is_list_hint(non_none[0])
+    return hint is list or origin is list
+
+
 def _contradicts(hint: Any, declared: type) -> bool:
     """
     True when a model field annotation contradicts a declared key ``value_type``.
@@ -76,6 +88,10 @@ def _contradicts(hint: Any, declared: type) -> bool:
     if element is None:
         return False
     return not (issubclass(element, declared) or issubclass(declared, element))
+
+
+def _copy_list(value: Any) -> Any:
+    return copy.copy(value) if isinstance(value, list) else value
 
 
 class MatchesDict(OrderedDict[str | None, _V]):
@@ -97,25 +113,34 @@ class MatchesDict(OrderedDict[str | None, _V]):
 class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     """
     A custom list[Match] that automatically maintains name, tag, start and end lookup structures.
+
+    Each one is built at its first lookup and follows the matches added, replaced and removed. A match changed after a
+    lookup is still found by it under its former position, name and tags, until a match is removed, replaced or
+    inserted before others.
     """
 
     _base = list
     _base_add = _base.append
-    _base_remove = _base.remove
     _base_extend = _base.extend
 
     def __init__(self, matches: Iterable[Match] | None = None, input_string: str | None = None) -> None:
         self.input_string = input_string
         self.declared_keys: dict[str, Key[Any]] = {}
-        self._max_end = 0
         self._delegate: list[Match] = []
+        self._drop_lookups()
+        if matches:
+            self.extend(matches)
+
+    def _drop_lookups(self) -> None:
+        """
+        Drop the lookup structures and the maximum end of the matches, computed again at the next lookup.
+        """
         self.__name_dict: dict[str | None, list[Match]] | None = None
         self.__tag_dict: dict[str, list[Match]] | None = None
         self.__start_dict: dict[int, list[Match]] | None = None
         self.__end_dict: dict[int, list[Match]] | None = None
         self.__index_dict: dict[int, list[Match]] | None = None
-        if matches:
-            self.extend(matches)
+        self._max_end: int | None = None
 
     @property
     def _name_dict(self) -> dict[str | None, list[Match]]:
@@ -164,6 +189,11 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
 
         return self.__index_dict
 
+    def _check_match(self, match: Match) -> None:
+        """
+        Assert that the sequence accepts the match
+        """
+
     def _add_match(self, match: Match) -> None:
         """
         Add a match
@@ -182,28 +212,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if self.__index_dict is not None:
             for index in range(*match.span):
                 _BaseMatches._base_add(self._index_dict[index], match)
-        self._max_end = max(self._max_end, match.end)
-
-    def _remove_match(self, match: Match) -> None:
-        """
-        Remove a match
-        :param match:
-        :type match: Match
-        """
-        if self.__name_dict is not None and match.name:
-            _BaseMatches._base_remove(self._name_dict[match.name], match)
-        if self.__tag_dict is not None:
-            for tag in match.tags:
-                _BaseMatches._base_remove(self._tag_dict[tag], match)
-        if self.__start_dict is not None:
-            _BaseMatches._base_remove(self._start_dict[match.start], match)
-        if self.__end_dict is not None:
-            _BaseMatches._base_remove(self._end_dict[match.end], match)
-        if self.__index_dict is not None:
-            for index in range(*match.span):
-                _BaseMatches._base_remove(self._index_dict[index], match)
-        if match.end >= self._max_end and not self._end_dict[match.end]:
-            self._max_end = max(self._end_dict.keys())
+        if self._max_end is not None:
+            self._max_end = max(self._max_end, match.end)
 
     @overload
     def previous(self, match: Match, predicate: int) -> Match | None: ...
@@ -258,7 +268,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype:
         """
         current = match.start + 1
-        while current <= self._max_end:
+        while current <= self.max_end:
             next_matches = self.starting(current)
             if next_matches:
                 return filter_index(next_matches, predicate, index)
@@ -308,7 +318,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             index = extras[1]
         collection: list[Match] = []
         for name in dict.fromkeys(name_list):
-            collection.extend(self._name_dict[name])
+            collection.extend(self._name_dict.get(name, ()))
         return filter_index(collection, predicate, index)
 
     @overload
@@ -331,7 +341,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :return: set of matches
         :rtype: set[Match]
         """
-        return filter_index(_BaseMatches._base(self._tag_dict[tag]), predicate, index)
+        return filter_index(_BaseMatches._base(self._tag_dict.get(tag, ())), predicate, index)
 
     @overload
     def starting(self, start: int, predicate: int) -> Match | None: ...
@@ -423,6 +433,13 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 ret.append(match)
         return filter_index(ret, predicate, index)
 
+    def _is_separator(self, position: int, seps: str) -> bool:
+        """
+        Whether the character at position is one of seps. There is none past the end of the input string.
+        """
+        input_string: str = self.input_string  # type: ignore[assignment]
+        return position < len(input_string) and input_string[position] in seps
+
     @overload
     def chain_before(
         self,
@@ -474,7 +491,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 for chain_match in filtered_matches:
                     if chain_match not in chain:
                         chain.append(chain_match)
-            elif self.input_string[i] not in seps:  # type: ignore[index]
+            elif not self._is_separator(i, seps):
                 break
 
         return filter_index(chain, predicate, index)
@@ -530,7 +547,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 for chain_match in filtered_matches:
                     if chain_match not in chain:
                         chain.append(chain_match)
-            elif self.input_string[i] not in seps:  # type: ignore[index]
+            elif not self._is_separator(i, seps):
                 break
 
         return filter_index(chain, predicate, index)
@@ -541,6 +558,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         Retrieves the maximum index.
         :return:
         """
+        if self._max_end is None:
+            self._max_end = max((match.end for match in self._delegate), default=0)
         return max(len(self.input_string), self._max_end) if self.input_string else self._max_end
 
     def _hole_start(self, position: int, ignore: Callable[[Match], Any] | None = None) -> int:
@@ -558,22 +577,6 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 if not ignore or not ignore(starting):
                     return lindex
         return 0
-
-    def _hole_end(self, position: int, ignore: Callable[[Match], Any] | None = None) -> int:
-        """
-        Retrieves the end of hole index from position.
-        :param position:
-        :type position:
-        :param ignore:
-        :type ignore:
-        :return:
-        :rtype:
-        """
-        for rindex in range(position, self.max_end):
-            for starting in self.starting(rindex):
-                if not ignore or not ignore(starting):
-                    return rindex
-        return self.max_end
 
     @overload
     def holes(
@@ -617,7 +620,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :type formatter:
         :param ignore:
         :type ignore:
-        :param seps:
+        :param seps: characters that close the open hole; met while none is open, one opens a hole that begins with it
         :type seps:
         :param predicate:
         :type predicate:
@@ -626,11 +629,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :return:
         :rtype:
         """
-        assert self.input_string if seps else True, "input_string must be defined when using seps parameter"
+        assert self.input_string is not None if seps else True, "input_string must be defined when using seps parameter"
         end = self.max_end if end is None else min(self.max_end, end)
         ret: list[Match] = _BaseMatches._base()
         hole = False
-        rindex = start
 
         loop_start = self._hole_start(start, ignore)
 
@@ -640,7 +642,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                 if not ignore or not ignore(at_index):
                     current.append(at_index)
 
-            if seps and hole and self.input_string and self.input_string[rindex] in seps:
+            if seps and hole and self._is_separator(rindex, seps):
                 hole = False
                 ret[-1].end = rindex
             else:
@@ -655,9 +657,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     hole = False
                     ret[-1].end = rindex
 
-        if ret and hole:
-            # go the the next starting element ...
-            ret[-1].end = min(self._hole_end(rindex, ignore), end)
+        if hole:
+            ret[-1].end = end
+        # The search begins before start, so a hole may close without reaching past it.
+        ret = [hole_match for hole_match in ret if hole_match.end > hole_match.start]
         return filter_index(ret, predicate, index)
 
     @overload
@@ -684,16 +687,16 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :return:
         :rtype:
         """
-        ret = _BaseMatches._base()
+        if isinstance(predicate, int):
+            predicate, index = None, predicate if index is None else index
 
-        for i in range(*match.span):
-            for at_match in self.at_index(i):
-                if at_match not in ret:
-                    ret.append(at_match)
+        overlapping = {id(at_match): at_match for i in range(*match.span) for at_match in self.at_index(i)}
+        ret = _BaseMatches._base([match])
+        for at_match in overlapping.values():
+            if at_match not in ret and (not predicate or predicate(at_match)):
+                ret.append(at_match)
 
-        ret.remove(match)
-
-        return filter_index(ret, predicate, index)
+        return filter_index(ret[1:], None, index)
 
     @overload
     def at_match(self, match: Match, predicate: int) -> Match | None: ...
@@ -732,15 +735,15 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         """
         Retrieves a list of matches from given (start, end) tuple.
         """
-        starting = self._index_dict[span[0]]
-        ending = self._index_dict[span[1] - 1]
+        if isinstance(predicate, int):
+            predicate, index = None, predicate if index is None else index
 
-        merged = list(starting)
-        for marker in ending:
+        merged = self.at_index(span[0], predicate)
+        for marker in self.at_index(max(span[0], span[1] - 1), predicate):
             if marker not in merged:
                 merged.append(marker)
 
-        return filter_index(merged, predicate, index)
+        return filter_index(merged, None, index)
 
     @overload
     def at_index(self, pos: int, predicate: int) -> Match | None: ...
@@ -756,7 +759,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         """
         Retrieves a list of matches from given position
         """
-        return filter_index(self._index_dict[pos], predicate, index)
+        return filter_index(_BaseMatches._base(self._index_dict[pos]), predicate, index)
 
     @property
     def names(self) -> KeysView[str | None]:
@@ -795,11 +798,16 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype: dict
         """
         ret: MatchesDict[Any] = MatchesDict()
+        seen_lists: dict[str | None, list[Any]] = defaultdict(list)
         for match in sorted(self):
-            value = match if details else match.value
+            value = match if details else _copy_list(match.value)
             ret.matches[match.name].append(match)
             if not enforce_list and value not in ret.values_list[match.name]:
-                ret.values_list[match.name].append(value)
+                ret.values_list[match.name].append(_copy_list(value))
+            if isinstance(value, list):
+                if value in seen_lists[match.name]:
+                    continue
+                seen_lists[match.name].append(_copy_list(value))
             if match.name in ret:
                 if not first_value:
                     if not isinstance(ret[match.name], list):
@@ -824,25 +832,28 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     def __getitem__(self, index: int) -> Match: ...
 
     @overload
-    def __getitem__(self, index: slice) -> Matches: ...
+    def __getitem__(self, index: slice) -> Self: ...
 
     @overload
     def __getitem__(self, index: Key[T]) -> T | None: ...
 
     def __getitem__(self, index: int | slice | Key[Any]) -> Any:
         if isinstance(index, Key):
-            named = self._name_dict[index.name]
+            named = self._name_dict.get(index.name)
             return named[0].value if named else None
         ret = self._delegate[index]
         if isinstance(ret, list):
-            return Matches(ret)
+            matches = type(self)(input_string=self.input_string)
+            matches.declared_keys = dict(self.declared_keys)
+            matches.extend(ret)
+            return matches
         return ret
 
     def all(self, key: Key[T]) -> list[T]:
         """
         Retrieve all values for the given typed key, in match order.
         """
-        return [match.value for match in self._name_dict[key.name]]
+        return [match.value for match in self._name_dict.get(key.name, ())]
 
     def to(self, model: type[M]) -> M:
         """
@@ -851,10 +862,13 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         ``model`` may be:
 
         * a ``dataclass`` or ``TypedDict`` — each field is filled from matches
-          sharing its name: a ``list[...]`` field collects all values (in match
-          order), any other field takes the first value. A field with no value
-          is left to its default (dataclass, or raises if required) or omitted
-          (``TypedDict``).
+          sharing its name: a list field (including a bare or optional list)
+          collects all values in match order, any other field takes the first
+          value. Unmatched dataclass fields use their defaults when present.
+          List fields without defaults collect an empty list; other required
+          dataclass fields raise if unmatched, and unmatched non-list
+          ``TypedDict`` fields are omitted. Dataclass fields with ``init=False``
+          are left to the dataclass itself.
         * a ``list[...]`` type of a *scalar* item — returns the values of all
           matches. ``list`` of a ``dataclass`` / ``TypedDict`` is rejected:
           matches are a flat sequence with no record grouping to build several
@@ -882,9 +896,17 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     "several structured items; use list of a scalar type, or a single dataclass/TypedDict"
                 )
             return cast("M", [match.value for match in self])
+        defaulted_fields: set[str] = set()
         if dataclasses.is_dataclass(model):
             hints = get_type_hints(model)
-            field_names: Iterable[str] = [data_field.name for data_field in dataclasses.fields(model)]
+            init_fields = [data_field for data_field in dataclasses.fields(model) if data_field.init]
+            field_names: Iterable[str] = [data_field.name for data_field in init_fields]
+            defaulted_fields = {
+                data_field.name
+                for data_field in init_fields
+                if data_field.default is not dataclasses.MISSING
+                or data_field.default_factory is not dataclasses.MISSING
+            }
         elif is_typeddict(model):
             hints = get_type_hints(model)
             field_names = hints
@@ -903,9 +925,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                     f"{model.__name__} field {name!r} typed {hint!r} contradicts "
                     f"declared key {name!r} of value_type {declared.value_type!r}"
                 )
-            values = [match.value for match in self._name_dict[name]]
-            if get_origin(hint) is list:
-                kwargs[name] = values
+            values = [match.value for match in self._name_dict.get(name, ())]
+            if _is_list_hint(hint):
+                if values or name not in defaulted_fields:
+                    kwargs[name] = values
             elif values:
                 kwargs[name] = values[0]
         return model(**kwargs)
@@ -956,29 +979,40 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     def __setitem__(self, index: slice, match: Iterable[Match]) -> None: ...
 
     def __setitem__(self, index: int | slice, match: Match | Iterable[Match]) -> None:
-        self._delegate[index] = match  # type: ignore[index,assignment]
+        added = list(cast("Iterable[Match]", match)) if isinstance(index, slice) else [cast("Match", match)]
+        for match_item in added:
+            self._check_match(match_item)
         if isinstance(index, slice):
-            for match_item in match:  # type: ignore[union-attr]
-                self._add_match(match_item)
-            return
-        self._add_match(match)  # type: ignore[arg-type]
+            self._delegate[index] = added
+        else:
+            self._delegate[index] = added[0]
+        self._drop_lookups()
+        for match_item in added:
+            self._add_match(match_item)
 
     def __delitem__(self, index: int | slice) -> None:
-        match = self._delegate[index]
         del self._delegate[index]
-        if isinstance(match, list):
-            # if index is a slice, we has a match list
-            for match_item in match:
-                self._remove_match(match_item)
-        else:
-            self._remove_match(match)
+        self._drop_lookups()
 
     def __repr__(self) -> str:
         return self._delegate.__repr__()
 
     def insert(self, index: int, value: Match) -> None:
+        self._check_match(value)
+        if index < len(self._delegate):
+            self._drop_lookups()
         self._delegate.insert(index, value)
         self._add_match(value)
+
+    def remove(self, value: Match) -> None:
+        """
+        Remove the given match itself when it is in the sequence, else the first match equal to it.
+        """
+        for index, match in enumerate(self._delegate):
+            if match is value:
+                del self[index]
+                return
+        super().remove(value)
 
 
 class Matches(_BaseMatches):
@@ -990,9 +1024,8 @@ class Matches(_BaseMatches):
         self.markers = Markers(input_string=input_string)
         super().__init__(matches=matches, input_string=input_string)
 
-    def _add_match(self, match: Match) -> None:
+    def _check_match(self, match: Match) -> None:
         assert not match.marker, "A marker match should not be added to <Matches> object"
-        super()._add_match(match)
 
 
 class Markers(_BaseMatches):
@@ -1001,11 +1034,10 @@ class Markers(_BaseMatches):
     """
 
     def __init__(self, matches: Iterable[Match] | None = None, input_string: str | None = None) -> None:
-        super().__init__(matches=None, input_string=input_string)
+        super().__init__(matches=matches, input_string=input_string)
 
-    def _add_match(self, match: Match) -> None:
+    def _check_match(self, match: Match) -> None:
         assert match.marker, "A non-marker match should not be added to <Markers> object"
-        super()._add_match(match)
 
 
 class Match:
@@ -1044,6 +1076,15 @@ class Match:
         self._children: Matches | None = None
         self._raw_start: int | None = None
         self._raw_end: int | None = None
+        # Where a chain goes on, when it is past the end of the match (raw end, or text its validator emptied): this
+        # end, and the position the chain reached.
+        self._chain_position: tuple[int, int] | None = None
+        # The match found by the pattern, when this one is a copy of it or was returned in its place by a processor.
+        self._replaced: Match | None = None
+        # Where a chain goes on after the last of the raw matches that a post processor merged into this one.
+        self._merged_position: int | None = None
+        # What a chain match is made of, from which its children are read.
+        self._chain_content: _ChainContent | None = None
         # Set by Pattern processing for matches produced by repeated/multi patterns.
         self.match_index: int = 0
         self.defined_at: Frame | None = pattern.defined_at if pattern else defined_at()
@@ -1052,6 +1093,7 @@ class Match:
         clone = self.__class__.__new__(self.__class__)
         clone.__dict__.update(self.__dict__)
         clone.tags = list(self.tags)
+        clone._replaced = self._replaced or self
         return clone
 
     @property
@@ -1067,7 +1109,8 @@ class Match:
         Children matches.
         """
         if self._children is None:
-            self._children = Matches(None, self.input_string)
+            content = self._chain_content
+            self._children = content.read_children(self.input_string) if content else Matches(None, self.input_string)
         return self._children
 
     @children.setter
@@ -1081,7 +1124,7 @@ class Match:
         :return:
         :rtype:
         """
-        if self._value:
+        if self._value is not None:
             return self._value
         if self.formatter:
             return self.formatter(self.raw)
@@ -1102,12 +1145,9 @@ class Match:
     def has_literal_value(self) -> bool:
         """
         True when :attr:`value` returns a hardcoded literal (set via ``value=``)
-        rather than a formatter / raw-text result.
-
-        Mirrors the truthiness test the :attr:`value` getter uses, so it reflects
-        exactly when ``value`` short-circuits to the stored literal.
+        rather than a formatter / raw-text result. Only ``None`` means no literal.
         """
-        return bool(self._value)
+        return self._value is not None
 
     @property
     def names(self) -> set[str | None]:

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from types import ModuleType
 
-    from .match import Matches
+    from .match import Match, Matches
 
 log = getLogger(__name__).log
 
@@ -144,22 +144,31 @@ class Rule(CustomRule):
 
 class RemoveMatch(Consequence):
     """
-    Remove matches returned by then
+    Remove matches returned by then, and return the ones that were held in the sequence
     """
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         if is_iterable(when_response):
             ret = []
             when_response = list(when_response)
+            taken = set()
             for match in when_response:
-                if match in matches:
-                    matches.remove(match)
-                    ret.append(match)
+                if id(match) in taken and not any(held is match for held in matches):
+                    continue
+                removed = self._remove(matches, match)
+                if removed is not None:
+                    taken.add(id(match))
+                    ret.append(removed)
             return ret
-        if when_response in matches:
-            matches.remove(when_response)
-            return when_response
-        return None
+        return self._remove(matches, when_response)
+
+    @staticmethod
+    def _remove(matches: Matches, match: Match) -> Match | None:
+        if match not in matches:
+            return None
+        held = match if any(item is match for item in matches) else matches[matches.index(match)]
+        matches.remove(held)
+        return held
 
 
 class AppendMatch(Consequence):
@@ -200,15 +209,13 @@ class RenameMatch(Consequence):
         self.append = AppendMatch()
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
-        removed = self.remove.then(matches, when_response, context)
-        if is_iterable(removed):
-            removed = list(removed)
-            for match in removed:
-                match.name = self.match_name
-        elif removed:
-            removed.name = self.match_name
-        if removed:
-            self.append.then(matches, removed, context)
+        given = list(when_response) if is_iterable(when_response) else [when_response]
+        found = [match for match in given if match in matches]
+        removed = self.remove.then(matches, given, context)
+        # The next consequences of a rule look for the held match with the one given to this one.
+        for match in found + removed:
+            match.name = self.match_name
+        self.append.then(matches, removed, context)
 
 
 class AppendTags(Consequence):
@@ -219,18 +226,22 @@ class AppendTags(Consequence):
     def __init__(self, tags: list[str]) -> None:
         self.tags = tags
         self.remove = RemoveMatch()
-        self.append = AppendMatch()
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         removed = self.remove.then(matches, when_response, context)
         if is_iterable(removed):
             removed = list(removed)
             for match in removed:
-                match.tags.extend(self.tags)
-        elif removed:
-            removed.tags.extend(self.tags)
-        if removed:
-            self.append.then(matches, removed, context)
+                self._append_tags(match)
+            matches.extend(removed)
+        elif removed is not None:
+            self._append_tags(removed)
+            matches.append(removed)
+
+    def _append_tags(self, match: Match) -> None:
+        for tag in self.tags:
+            if tag not in match.tags:
+                match.tags.append(tag)
 
 
 class RemoveTags(Consequence):
@@ -241,22 +252,20 @@ class RemoveTags(Consequence):
     def __init__(self, tags: list[str]) -> None:
         self.tags = tags
         self.remove = RemoveMatch()
-        self.append = AppendMatch()
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         removed = self.remove.then(matches, when_response, context)
         if is_iterable(removed):
             removed = list(removed)
             for match in removed:
-                for tag in self.tags:
-                    if tag in match.tags:
-                        match.tags.remove(tag)
-        elif removed:
-            for tag in self.tags:
-                if tag in removed.tags:
-                    removed.tags.remove(tag)
-        if removed:
-            self.append.then(matches, removed, context)
+                self._remove_tags(match)
+            matches.extend(removed)
+        elif removed is not None:
+            self._remove_tags(removed)
+            matches.append(removed)
+
+    def _remove_tags(self, match: Match) -> None:
+        match.tags[:] = [tag for tag in match.tags if tag not in self.tags]
 
 
 class Rules(list[CustomRule]):

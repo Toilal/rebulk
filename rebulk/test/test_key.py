@@ -207,6 +207,14 @@ def test_declare_keys_does_not_mutate_shared_default_formatter() -> None:
     assert "season" not in bulk._defaults["formatter"]
 
 
+def test_declared_key_converts_with_a_false_formatter() -> None:
+    year = Key("year", int)
+
+    matches = Rebulk().declare_keys(year).regex(r"\d+", name="year", formatter=False).matches("1982")
+
+    assert matches[year] == 1982
+
+
 def test_keys_does_not_mutate_caller_formatter_dict() -> None:
     season = Key("season", int)
     episode = Key("episode", int)

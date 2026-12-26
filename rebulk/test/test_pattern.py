@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+import copy
 import re
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from ..match import Match
+from ..match import Match, Matches
 from ..pattern import FunctionalPattern, Pattern, RePattern, StringPattern
+from ..rebulk import Rebulk
 from ..remodule import REGEX_ENABLED
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class TestStringPattern:
@@ -132,6 +137,98 @@ class TestStringPattern:
         matches = cast("list[Match]", list(pattern.matches(self.input_string)))
 
         assert len(matches) == 0
+
+    @pytest.mark.parametrize("copies", [1, 2])
+    def test_post_processor_copy_is_the_parent_of_the_children(self, copies: int) -> None:
+        def copy_parents(matches: list[Match], pattern: Pattern) -> list[Match]:
+            children = [match for match in matches if match.parent]
+            return [copy.copy(match) for match in matches if not match.parent for _ in range(copies)] + children
+
+        matches = RePattern(r"(\d)(\d)", every=True, post_processor=copy_parents).matches("12")
+
+        parent = matches[copies - 1]
+        assert [match.span for match in matches] == [(0, 2)] * copies + [(0, 1), (1, 2)]
+        assert all(child.parent is parent for child in parent.children)
+        assert all(child.parent is parent for child in matches[copies:])
+
+    def test_post_processor_copies_parents_and_children(self) -> None:
+        def copy_all(matches: list[Match], pattern: Pattern) -> list[Match]:
+            return [copy.copy(match) for match in matches]
+
+        rebulk = Rebulk().regex(r"(\d)(\d)", every=True, post_processor=copy_all)
+        outer: Any = rebulk.chain(every=True)
+        outer.chain(every=True, post_processor=copy_all).regex(r"[a-z]").repeater("+")
+        outer.string("-")
+
+        assert [match.span for match in rebulk.matches("12")] == [(0, 2), (0, 1), (1, 2)]
+        assert [match.span for match in rebulk.matches("ab-")] == [(0, 3), (0, 2), (0, 1), (1, 2), (2, 3)]
+
+    def test_post_processor_links_the_children_it_leaves_out(self) -> None:
+        def copy_and_link_parents(matches: list[Match], pattern: Pattern) -> Iterator[Match]:
+            for match in matches:
+                if not match.parent:
+                    copied = copy.copy(match)
+                    for child in copied.children:
+                        if child.parent is match:
+                            child.parent = copied
+                    yield copied
+
+        def parents(input_string: str, **options: Any) -> list[Any]:
+            rebulk = Rebulk().regex(r"(\d)(\d)", every=True, **options)
+            outer: Any = rebulk.chain(every=True, **options)
+            outer.chain(every=True).regex(r"[a-z]").repeater("+")
+            outer.string("-")
+            match = rebulk.matches(input_string)[0]
+            family = [match, *match.children]
+            return [(child.span, [other.span for other in family if other is child.parent]) for child in match.children]
+
+        linked = parents("12", post_processor=copy_and_link_parents)
+        assert linked == parents("12") == [((0, 1), [(0, 2)]), ((1, 2), [(0, 2)])]
+
+        linked = parents("ab-", post_processor=copy_and_link_parents)
+        assert linked == parents("ab-")
+        assert linked == [((0, 1), [(0, 2)]), ((1, 2), [(0, 2)]), ((0, 2), [(0, 3)]), ((2, 3), [(0, 3)])]
+
+    def test_post_processor_links_the_copies_of_parents_and_children(self) -> None:
+        def copy_and_link_all(matches: list[Match], pattern: Pattern) -> list[Match]:
+            copies = {id(match): copy.copy(match) for match in matches}
+            for match in matches:
+                copied = copies[id(match)]
+                if match.parent:
+                    copied.parent = copies[id(match.parent)]
+                if match.children:
+                    copied.children = Matches([copies[id(child)] for child in match.children], match.input_string)
+            return list(copies.values())
+
+        def links(input_string: str, **options: Any) -> list[Any]:
+            rebulk = Rebulk().regex(r"(\d)(\d)", every=True, **options)
+            outer: Any = rebulk.chain(every=True, **options)
+            outer.chain(every=True, **options).regex(r"[a-z]").repeater("+")
+            outer.string("-")
+            matches = rebulk.matches(input_string)
+            indexes = {id(match): index for index, match in enumerate(matches)}
+            return [
+                (match.span, match.parent and indexes[id(match.parent)], [indexes[id(c)] for c in match.children])
+                for match in matches
+            ]
+
+        plain = links("12", post_processor=copy_and_link_all)
+        assert plain == links("12") == [((0, 2), None, [1, 2]), ((0, 1), 0, []), ((1, 2), 0, [])]
+
+        nested = links("ab-", post_processor=copy_and_link_all)
+        assert nested == links("ab-")
+        assert [(span, parent) for span, parent, _ in nested] == [
+            ((0, 3), None),
+            ((0, 1), 3),
+            ((1, 2), 3),
+            ((0, 2), 0),
+            ((2, 3), 0),
+        ]
+
+    def test_post_processor_returns_none(self) -> None:
+        pattern = StringPattern("Abyssinian", post_processor=lambda matches, pattern: None)
+
+        assert pattern.matches(self.input_string) == []
 
 
 class TestRePattern:
@@ -682,6 +779,16 @@ class TestValue:
         assert group2.span == (21, 25)
         assert group2.value == "CHILD"
 
+    @pytest.mark.parametrize("value", [0, False, ""])
+    def test_false_value(self, value: Any) -> None:
+        (match,) = StringPattern("1849", value=value).matches(self.input_string)
+        assert match.value is value
+
+        (named,) = RePattern(r"(?P<year>\d+)", children=True, formatter=int, value={"year": value}).matches(
+            self.input_string
+        )
+        assert named.value is value
+
 
 class TestFormatter:
     """
@@ -886,6 +993,13 @@ class TestValidator:
             matches = cast("list[Match]", list(pattern.matches(self.input_string)))
             for match in matches:
                 assert match.value is not None
+
+    @pytest.mark.parametrize("false_value", [None, False, 0, "", {}, {"year": False}])
+    def test_false_formatter_and_validator(self, false_value: Any) -> None:
+        pattern = StringPattern("1849", name="year", formatter=false_value, validator=false_value)
+
+        (match,) = pattern.matches(self.input_string)
+        assert match.value == "1849"
 
     def test_single_functional(self) -> None:
         def digit(input_string: str) -> Any:

@@ -175,6 +175,18 @@ def test_to_model_declared_key_optional_element_checked() -> None:
         matches.to(Bad)
 
 
+def test_to_model_checks_declared_keys_on_a_slice() -> None:
+    @dataclass
+    class Wrong:
+        year: str = "n/a"
+
+    year = Key("year", int)
+    matches = Rebulk().declare_keys(year).regex(r"\d{4}", name="year").matches("1984")
+
+    with pytest.raises(TypeError, match="year"):
+        matches[:].to(Wrong)
+
+
 def test_to_model_declared_key_subclass_is_compatible() -> None:
     @dataclass
     class Release:
@@ -242,3 +254,61 @@ if TYPE_CHECKING:
         assert_type(movie_dict, MovieDict)
         assert_type(Rebulk().matches("").to(int), int)
         assert_type(Rebulk().matches("").to(list[int]), list[int])
+
+
+def test_to_model_preserves_unmatched_list_defaults() -> None:
+    @dataclass
+    class Defaults:
+        languages: list[str] = field(default_factory=lambda: ["en"])
+        tags: list[str] | None = None
+        extras: list[str] = field(default_factory=lambda: ["default"])
+
+    matches = Rebulk().string("a", name="tags").matches("a")
+    assert matches.to(Defaults) == Defaults(tags=["a"])
+    empty = Rebulk().matches("nothing").to(Defaults)
+    assert empty == Defaults()
+    empty.languages.append("fr")
+    assert Rebulk().matches("nothing").to(Defaults).languages == ["en"]
+
+
+def test_to_model_list_and_optional_list_collect_all_matches() -> None:
+    @dataclass
+    class Lists:
+        bare: list  # type: ignore[type-arg]
+        optional: list[str] | None
+        legacy: Optional[list[str]]  # noqa: UP045
+        required: list[str]
+        missing_optional: list[str] | None
+
+    matches = (
+        Rebulk()
+        .string("a", "b", name="bare")
+        .string("c", "d", name="optional")
+        .string("e", "f", name="legacy")
+        .matches("abcdef")
+    )
+    assert matches.to(Lists) == Lists(["a", "b"], ["c", "d"], ["e", "f"], [], [])
+
+
+def test_to_model_ignores_non_init_fields_even_with_declared_keys() -> None:
+    @dataclass
+    class Computed:
+        name: str
+        parts: list[int] = field(init=False, default_factory=list)
+
+        def __post_init__(self) -> None:
+            self.parts.append(len(self.name))
+
+    matches = Rebulk().string("item", name="name").string("a", "b", key=Key("parts", str)).matches("item ab")
+    assert matches.to(Computed) == Computed("item")
+    assert matches.to(Computed).parts == [4]
+
+
+def test_to_typeddict_list_variants_preserve_existing_empty_list_behavior() -> None:
+    class Result(TypedDict):
+        bare: list  # type: ignore[type-arg]
+        optional: list[str] | None
+        missing: list[str]
+
+    matches = Rebulk().string("a", "b", name="bare").string("c", "d", name="optional").matches("abcd")
+    assert matches.to(Result) == {"bare": ["a", "b"], "optional": ["c", "d"], "missing": []}

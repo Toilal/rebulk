@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from rebulk.test.default_rules_module import (
     RuleAppend0,
     RuleAppend1,
@@ -22,7 +24,7 @@ from rebulk.test.default_rules_module import (
 
 from ..match import Match, Matches
 from ..rebulk import Rebulk
-from ..rules import AppendTags, Rule, Rules
+from ..rules import AppendTags, Consequence, RemoveMatch, RemoveTags, RenameMatch, Rule, Rules
 from . import rules_module as rm
 from .rules_module import Rule0, Rule1, Rule1Disabled, Rule2, Rule3
 
@@ -267,6 +269,193 @@ class TestDefaultRules:
 
         assert len(matches.named("tags")) == 1
         assert matches.named("tags")[0].tags == ["other"]
+
+    @pytest.mark.parametrize("alone", [True, False])
+    def test_append_tags_already_there(self, alone: bool) -> None:
+        match = Match(0, 2, tags=["b", "twice", "twice"])
+        matches = Matches([match])
+        AppendTags(["new", "b", "a", "new", "twice"]).then(matches, match if alone else [match], None)
+
+        assert match.tags == ["b", "twice", "twice", "new", "a"]
+        assert len(matches.tagged("b")) == 1
+        assert len(matches.tagged("new")) == 1
+
+    @pytest.mark.parametrize("alone", [True, False])
+    def test_remove_tags_held_twice(self, alone: bool) -> None:
+        match = Match(0, 2, tags=["twice", "other", "twice"])
+        matches = Matches([match])
+        RemoveTags(["twice", "missing"]).then(matches, match if alone else [match], None)
+
+        assert match.tags == ["other"]
+        assert not matches.tagged("twice")
+        assert len(matches.tagged("other")) == 1
+
+    @pytest.mark.parametrize("alone", [True, False])
+    @pytest.mark.parametrize(
+        ("consequence", "name", "tags"),
+        [
+            (AppendTags(["new"]), "empty", ["old", "new"]),
+            (RemoveTags(["old"]), "empty", []),
+            (RenameMatch("renamed"), "renamed", ["old"]),
+        ],
+    )
+    def test_change_an_empty_match(self, consequence: Consequence, name: str, tags: list[str], alone: bool) -> None:
+        match = Match(3, 3, name="empty", tags=["old"])
+        matches = Matches([match])
+        consequence.then(matches, match if alone else [match], None)
+
+        assert len(matches) == 1
+        assert matches.named(name, index=0) is match
+        assert match.tags == tags
+        assert all(matches.tagged(tag, index=0) is match for tag in tags)
+
+    @pytest.mark.parametrize("consequence", [AppendTags(["new"]), RemoveTags(["old"]), RenameMatch("renamed")])
+    def test_change_a_match_not_in_the_sequence(self, consequence: Consequence) -> None:
+        match = Match(3, 3, name="empty", tags=["old"])
+        matches = Matches([Match(0, 2)])
+        consequence.then(matches, match, None)
+
+        assert [held.span for held in matches] == [(0, 2)]
+        assert (match.name, match.tags) == ("empty", ["old"])
+
+
+class TestEqualMatches:
+    """
+    Consequences applied to one of two matches that only differ by their tags.
+    """
+
+    @staticmethod
+    def _apply(consequence: Consequence, *indexes: int) -> tuple[list[Match], Matches]:
+        equal = [Match(0, 2, name="equal", tags=["a"]), Match(0, 2, name="equal", tags=["b"])]
+        matches = Matches(equal)
+        consequence.then(matches, [equal[index] for index in indexes], None)
+        return equal, matches
+
+    @pytest.mark.parametrize("indexes", [(1,), (1, 1)])
+    def test_remove(self, indexes: tuple[int, ...]) -> None:
+        equal, matches = self._apply(RemoveMatch(), *indexes)
+
+        assert len(matches) == 1
+        assert matches[0] is equal[0]
+
+    def test_remove_from_a_rule(self) -> None:
+        class RemoveB(Rule):
+            consequence = RemoveMatch
+
+            def when(self, matches: Matches, context: dict[str, Any] | None) -> Any:
+                return matches.tagged("b", index=0)
+
+        rebulk = Rebulk().string("ab", tags=["a"]).string("ab", tags=["b"]).rules(RemoveB)
+
+        assert [match.tags for match in rebulk.matches("ab")] == [["a"]]
+
+    def test_remove_a_match_held_twice(self) -> None:
+        held, equal = Match(0, 2, private=True), Match(0, 2)
+        matches = Matches([equal, held, held])
+        RemoveMatch().then(matches, [held, held, held], None)
+
+        assert len(matches) == 1
+        assert matches[0] is equal
+
+    def test_remove_a_match_not_in_the_sequence(self) -> None:
+        matches = Matches([Match(0, 2, tags=["a"]), Match(3, 4)])
+        RemoveMatch().then(matches, [Match(0, 2, tags=["b"])], None)
+
+        assert [match.span for match in matches] == [(3, 4)]
+
+    @pytest.mark.parametrize("indexes", [(1,), (1, 1)])
+    def test_append_tags(self, indexes: tuple[int, ...]) -> None:
+        equal, matches = self._apply(AppendTags(["new"]), *indexes)
+
+        assert len(matches) == 2
+        assert equal[0].tags == ["a"]
+        assert equal[1].tags == ["b", "new"]
+        assert matches.tagged("new", index=0) is equal[1]
+
+    def test_append_tags_to_both(self) -> None:
+        equal, matches = self._apply(AppendTags(["new"]), 0, 1)
+
+        assert len(matches) == 2
+        assert [match.tags for match in equal] == [["a", "new"], ["b", "new"]]
+
+    def test_append_tags_to_a_single_match(self) -> None:
+        equal = [Match(0, 2, tags=["a"]), Match(0, 2, tags=["b"])]
+        matches = Matches(equal)
+        AppendTags(["new"]).then(matches, equal[1], None)
+
+        assert [match.tags for match in matches] == [["a"], ["b", "new"]]
+
+    def test_remove_tags(self) -> None:
+        equal, matches = self._apply(RemoveTags(["a", "b"]), 1)
+
+        assert len(matches) == 2
+        assert [match.tags for match in equal] == [["a"], []]
+
+    def test_remove_tags_from_a_single_match(self) -> None:
+        equal = [Match(0, 2, tags=["a"]), Match(0, 2, tags=["b"])]
+        matches = Matches(equal)
+        RemoveTags(["a", "b"]).then(matches, equal[1], None)
+
+        assert [match.tags for match in matches] == [["a"], []]
+
+    def test_rename(self) -> None:
+        equal, matches = self._apply(RenameMatch("renamed"), 1)
+
+        assert len(matches) == 2
+        assert matches.named("equal", index=0) is equal[0]
+        assert matches.named("renamed", index=0) is equal[1]
+
+    def test_rename_both(self) -> None:
+        equal, matches = self._apply(RenameMatch("renamed"), 0, 1)
+
+        assert len(matches) == 1
+        assert matches[0] is equal[0]
+
+    @pytest.mark.parametrize("alone", [True, False])
+    @pytest.mark.parametrize(
+        ("consequence", "name", "tags"),
+        [
+            (AppendTags(["new"]), "equal", ["old", "other", "new"]),
+            (RemoveTags(["old"]), "equal", ["other"]),
+            (RenameMatch("renamed"), "renamed", ["old", "other"]),
+        ],
+    )
+    def test_change_the_held_match_equal_to_a_copy(
+        self, consequence: Consequence, name: str, tags: list[str], alone: bool
+    ) -> None:
+        held = Match(0, 2, name="equal", tags=["old", "other"], private=True)
+        copy = Match(0, 2, name="equal", tags=["copy"])
+        matches = Matches([held])
+        consequence.then(matches, copy if alone else [copy, copy], None)
+
+        assert len(matches) == 1
+        assert matches.named(name, index=0) is held
+        assert held.tags == tags
+        assert (copy.name, copy.tags) == (name, ["copy"])
+
+    @pytest.mark.parametrize("alone", [True, False])
+    @pytest.mark.parametrize(
+        ("consequence", "expected"),
+        [
+            (AppendTags(["new"]), [("renamed", ["old", "new"])]),
+            (RemoveTags(["old"]), [("renamed", [])]),
+            (RemoveMatch(), []),
+            (RenameMatch("again"), [("again", ["old"])]),
+        ],
+    )
+    def test_consequence_after_the_rename_of_a_copy(
+        self, consequence: Consequence, expected: list[tuple[str, list[str]]], alone: bool
+    ) -> None:
+        class RenameFirst(Rule):
+            def when(self, matches: Matches, context: dict[str, Any] | None) -> Any:
+                copy = Match(0, 2, name="equal")
+                return (copy, copy) if alone else ([copy], [copy])
+
+        RenameFirst.consequence = [RenameMatch("renamed"), consequence]
+        matches = Matches([Match(0, 2, name="equal", tags=["old"])])
+        Rules(RenameFirst).execute_all_rules(matches, {})
+
+        assert [(match.name, match.tags) for match in matches] == expected
 
 
 def test_rule_module() -> None:

@@ -25,6 +25,20 @@ def _lower(string: str) -> str:
     return lowered
 
 
+_last_lowered = ("", "")
+
+
+def _lower_input(string: str) -> str:
+    """
+    Lowercase a searched string, once for searches in a row: a chain searches the same one at each of its attempts.
+    """
+    global _last_lowered
+    last = _last_lowered
+    if last[0] is not string:
+        last = _last_lowered = string, _lower(string)
+    return last[1]
+
+
 def find_all(
     string: str,
     sub: str,
@@ -74,7 +88,7 @@ def find_all(
         return
     if ignore_case:
         sub = _lower(sub)
-        string = _lower(string)
+        string = _lower_input(string)
         if not sub.isascii():
             # str.lower() gives a capital sigma its final form at the end of a word only.
             sub = sub.replace("ς", "σ")  # noqa: RUF001

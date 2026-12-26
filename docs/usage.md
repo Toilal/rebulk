@@ -131,7 +131,8 @@ for the `Match`, and may yield multiple matches.
 
 Chain patterns are ordered compositions of string, functional and regex patterns. A
 `repeater` sets repetition on each chain part, similar to regex quantifiers (`1`, `?`,
-`*`, `+`, `{n,m}`). Build a chain with `chain()`, add parts, then `close()` it.
+`*`, `+`, `{n}`, `{n,}`, `{,m}`, `{n,m}`). Build a chain with `chain()`, add parts, then
+`close()` it.
 
 ```python
 >>> r = Rebulk().regex_defaults(flags=re.IGNORECASE)\
@@ -145,6 +146,139 @@ Chain patterns are ordered compositions of string, functional and regex patterns
 {'episode': [14, 15, 16, 17], 'version': 2}
 
 ```
+
+A part never gives back the text it took, with its `repeater` or with a quantifier of its own regular
+expression: when the next part needs this text, the chain is not found there. Write the part so that it
+does not match this text, or put both parts in one regular expression, which backtracks.
+
+```python
+>>> Rebulk().chain().regex(r'\d').repeater('+').regex(r'\dx').close().matches("12x")
+[]
+>>> Rebulk().chain().regex(r'\d(?!x)').repeater('+').regex(r'\dx').close().matches("12x")
+[<12x:(0, 3)>]
+>>> Rebulk().chain().regex(r'\d+\dx').close().matches("12x")
+[<12x:(0, 3)>]
+
+```
+
+A part may have several patterns. One repetition is what they match at the first position where any of them
+does, so a part without a `repeater` takes one repetition, whatever the number of its patterns.
+
+```python
+>>> Rebulk().chain().string('a').string('1', '2').close().matches("a12 a21")
+[<a1:(0, 2)>, <a2:(4, 6)>]
+>>> Rebulk().chain().string('a').string('1', '2').repeater('+').close().matches("a12 a21")
+[<a12:(0, 3)>, <a21:(4, 7)>]
+
+```
+
+When several of them match at the same position, all their matches are kept, and the chain goes on after the
+one of the last pattern declared, even when its validator refuses it: their order matters. A repetition that
+the validator refuses takes its text too, as in a single regular expression: the other patterns are not
+searched inside it.
+
+```python
+>>> Rebulk().chain().string('12', '1').string('2x').close().matches("12x")
+[<12x:(0, 3)>]
+>>> Rebulk().chain().string('1', '12').string('2x').close().matches("12x")
+[]
+
+```
+
+A chain nested in another one is a single match. When several patterns match at the position of its last
+repetition, the outer chain goes on after the one that goes the furthest, whatever their order.
+
+The outer chain goes on from the end of the last match of the nested chain, not after all the text its last part
+took: with `children=True` and a group shorter than the pattern, or a processor that returns a shorter match,
+the rest of this text is still to be found by the next part. To go on after it, set the `raw_end` of the last
+match: in a `validator`, or in the processor on the match it returns, since a `post_match_processor` and a
+`post_processor` are called after the validator.
+This text is then part of the `raw` text of the match, from which its value is made: a `formatter` can remove it.
+
+```python
+>>> def digit_then(end, **options):
+...     r = Rebulk()
+...     outer = r.chain()
+...     outer.chain().regex(r'(\d)-', children=True, **options)
+...     outer.string(end)
+...     return r.matches("1-x")
+>>> digit_then('x')
+[]
+>>> digit_then('-x')
+[<1-x:(0, 3)>]
+>>> def consume_dash(match):
+...     match.raw_end = match.end + 1
+...     return True
+>>> digit_then('x', validator=consume_dash)
+[<1-x:(0, 3)>]
+>>> match, = digit_then('x', validator=consume_dash, formatter=lambda raw: int(raw.rstrip('-')))
+>>> match.children[0].raw, match.children[0].value
+('1-', 1)
+
+```
+
+A chain part may stop searching once its repeater is full or a match does not directly
+follow the previous one: do not rely on its `validator`, `formatter`, `pre_match_processor` or
+`post_match_processor` being called for every match in the string. Only a part with a
+`post_processor` always searches the whole rest of the string.
+
+A chain that starts with optional parts (`?`, `*`, `{,m}`) is found with or without them: it starts
+where the first of these parts, or of the required part that follows them, is found. Only the ones
+found where they are expected are validated and processed. The function of a functional part may be
+called several times on the same text to find this position.
+
+```python
+>>> r = Rebulk().chain().string('a').repeater('?').string('b').close()
+>>> r.matches("b ab")
+[<b:(0, 1)>, <ab:(2, 4)>]
+
+```
+
+When the `validator` of a chain refuses its match, it is called again on shorter ones: the last thing
+its parts matched is left out, one repetition at a time, until the validator accepts or a part, hidden or
+not, would have fewer repetitions than its `repeater` asks for.
+A `pre_match_processor` of the chain is given each shorter match too, before the validator.
+The chain then goes on after the match it returns, so the text left out is searched again. When every
+shorter match is refused, it goes on after the whole one.
+A validator that refuses a child of the match, the match of a nested chain included, refuses the whole match:
+no shorter one is tried.
+
+```python
+>>> r = Rebulk().chain(validator=lambda match: len(match) == 2).regex(r'\d').repeater('+').close()
+>>> r.matches("1234")
+[<12:(0, 2)>, <34:(2, 4)>]
+
+```
+
+The `validator` of a part only filters what the part gives to the chain. A repetition it refuses is left out
+of the match, but still counts for the `repeater`: the chain matches even without a required part.
+
+```python
+>>> r = Rebulk().chain().regex('a').regex(r'\d', validator=lambda match: match.raw != '1').close()
+>>> r.matches("a1 a2")
+[<a:(0, 1)>, <a2:(3, 5)>]
+
+```
+
+A new `Match` returned by a processor of a part stands for the repetition it was made from: a
+`post_processor` gives each new match to the last repetition found at its start or before it. The part goes
+on after the text of this repetition, even when the new match is shorter.
+
+```python
+>>> from rebulk.match import Match
+>>> def without_dash(match):
+...     return Match(match.start, match.end - 1, input_string=match.input_string)
+>>> r = Rebulk().chain().regex(r'\d-', post_match_processor=without_dash).repeater(2).close()
+>>> r.matches("1-2-3-")
+[<1-2:(0, 3)>]
+
+```
+
+Each part is searched from the end of the previous one, in the whole string: its validators,
+formatters and processors get positions in the whole string, `\b` and lookbehinds see the text
+before the part, and `^` only matches at the start of the string, or of a line with
+`re.MULTILINE`. The function of a functional part, or a pattern
+class of your own that only overrides `_match`, receives the rest of the string only.
 
 ## Pattern options
 
@@ -173,6 +307,7 @@ All patterns accept the following keyword options.
 
 `value`
 : Override the `value` property of the produced matches. Can be a `dict` keyed by name.
+  Only `None` means no value: `0`, `False` and an empty string are kept.
 
 `validate_all` / `format_all`
 : By default the validator/formatter apply to returned matches only; enable these to
@@ -208,6 +343,39 @@ All patterns accept the following keyword options.
 [<1984:(8, 12)>]
 
 ```
+
+### Post processor example
+
+A new match returned by a `post_processor` becomes the parent of the children it holds whose parent was given to
+the processor and not returned; when several new matches hold the same children, the last one does. But the
+children that the processor was given too, and did not return, keep the replaced match as their parent: a
+processor that leaves them out sets their `parent` itself.
+
+```python
+>>> import copy
+>>> def copy_parents(matches, pattern):
+...     return [copy.copy(match) for match in matches if not match.parent]
+>>> def copy_and_link_parents(matches, pattern):
+...     for match in matches:
+...         if not match.parent:
+...             copied = copy.copy(match)
+...             for child in copied.children:
+...                 if child.parent is match:
+...                     child.parent = copied
+...             yield copied
+>>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_parents).matches("12")
+>>> [child.parent is match for child in match.children]
+[False, False]
+>>> match, = Rebulk().regex(r'(\d)(\d)', every=True, post_processor=copy_and_link_parents).matches("12")
+>>> [child.parent is match for child in match.children]
+[True, True]
+
+```
+
+The `children` of a chain also hold those of its nested chains, whose parent is the match of the nested chain.
+
+A processor that copies the children too sets, on each copy, `parent` to the copy of its parent, and `children`
+to a `Matches` of the copies of its children.
 
 ### Defaults
 
@@ -264,10 +432,15 @@ return a single element. The main methods are:
 : Matches within a range, sorted from start to end.
 
 `holes(start=0, end=None, ...)`
-: A *hole* match for each range where nothing matched.
+: A *hole* match for each range where nothing matched. With `seps`, a string of separator
+  characters, a separator closes the open hole and is left out of it. Met while no hole is open,
+  right after a match for instance, it opens a hole that begins with it: `-` cuts `a--b` into `a`
+  and `-b`.
 
 `conflicting(match, ...)`
-: Matches conflicting with the given match.
+: Matches conflicting with the given match. Matches with the same position, value, name and parent
+  are equal, whatever their tags: those equal to the given match are left out, and only the first
+  of the others that the predicate accepts is returned.
 
 `at_match(match, ...)` / `at_span(span, ...)` / `at_index(pos, ...)`
 : Matches at the same position / span / index.
@@ -282,6 +455,17 @@ return a single element. The main methods are:
 : A specialised `Matches` sequence holding only marker matches.
 
 ```python
+>>> matches = Rebulk().string("x264").matches("a--b x264-c")
+>>> [hole.value for hole in matches.holes(seps="-")]
+['a', '-b ', '-c']
+
+```
+
+Lookups follow the matches added, replaced and removed. A match whose position, name or tags
+change after a lookup is still found by that lookup under its former values, until a match is
+removed, replaced or inserted before others. `range` compares the current positions.
+
+```python
 >>> matches = Rebulk().regex(r'\d{4}', name="year").string("Big Buck Bunny", name="title") \
 ...                   .matches("Big Buck Bunny 2008")
 >>> [m.name for m in matches.named("title", "year")]
@@ -292,9 +476,20 @@ return a single element. The main methods are:
 ### Converting to a dict
 
 `to_dict(details=False, first_value=False, enforce_list=False)` returns an ordered dict
-keyed by `Match.name`. With `first_value=True`, distinct values for the same name are
-wrapped into a list; with `enforce_list=True`, every value is wrapped into a list for a
-predictable, typed shape; with `details=True`, values are the full `Match` objects.
+keyed by `Match.name`. By default, distinct values for the same name are wrapped into a
+list; with `first_value=True`, only the first one is kept; with `enforce_list=True`, every
+value is wrapped into a list for a predictable, typed shape; with `details=True`, values are
+the full `Match` objects.
+A list value is copied: changing the result leaves the matches and their patterns as they are.
+
+```python
+>>> matches = Rebulk().regex(r'\d+', name="number").matches("1 2 1")
+>>> matches.to_dict()["number"]
+['1', '2']
+>>> matches.to_dict(first_value=True)["number"]
+'1'
+
+```
 
 ## Typed retrieval
 
@@ -362,8 +557,10 @@ for the matching group name (a pattern-level `formatter` still overrides it).
 ### Projecting onto a dataclass or TypedDict
 
 `Matches.to(...)` projects matches onto a typed target. Each field is filled from matches
-sharing its name: a `list[...]` field collects all values, any other field takes the
-first, and unmatched fields fall back to their default.
+sharing its name: a list field (including a bare or optional list) collects all values
+in match order. Other fields take the first value. Unmatched dataclass fields use their
+defaults or default factories when present; list fields without defaults receive an
+empty list. Fields declared with `init=False` are left to the dataclass itself.
 
 ```python
 >>> from dataclasses import dataclass, field
@@ -381,8 +578,9 @@ Movie(year=2008, title='Big Buck Bunny', tags=['HD', 'BluRay'])
 
 ```
 
-`to` also accepts a `TypedDict` (unmatched keys are omitted), a primitive type (returns
-the first value), or a `list[...]` of a scalar type (returns all values). A `list` of a
+`to` also accepts a `TypedDict` (unmatched list fields receive an empty list and other
+unmatched keys are omitted), a primitive type (returns the first value), or a
+`list[...]` of a scalar type (returns all values). A `list` of a
 dataclass or `TypedDict` is rejected, as a flat match sequence has no record grouping.
 
 ### Verifying declared keys

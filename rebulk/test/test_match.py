@@ -3,16 +3,26 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from ..formatters import formatters
-from ..match import Match, Matches
+from ..key import Key
+from ..match import Markers, Match, Matches
 from ..pattern import RePattern, StringPattern
+from ..rebulk import Rebulk
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from typing_extensions import assert_type
+
+
+@dataclass
+class _AbsentField:
+    absent: int = 0
 
 
 class TestMatchClass:
@@ -107,6 +117,23 @@ class TestMatchClass:
 
         assert match1.value == "test"
 
+    @pytest.mark.parametrize("value", [0, False, ""])
+    def test_false_value(self, value: Any) -> None:
+        match = Match(0, 1, input_string="x", formatter=str.upper)
+        match.value = value
+
+        assert match.value is value
+        assert match.has_literal_value
+        assert Match(0, 1, value=value, input_string="x").value is value
+
+    @pytest.mark.parametrize(("formatter", "expected"), [(None, "x"), (str.upper, "X")])
+    def test_none_value(self, formatter: Any, expected: str) -> None:
+        match = Match(0, 1, value=0, input_string="x", formatter=formatter)
+        match.value = None
+
+        assert match.value == expected
+        assert not match.has_literal_value
+
     def test_tags_are_not_shared(self) -> None:
         tags = ["base"]
         match1 = Match(1, 3, tags=tags)
@@ -180,6 +207,34 @@ class TestMatchesClass:
         assert len(end) == 1
         assert end[0] == self.match4
 
+    @pytest.mark.parametrize(
+        "look_up",
+        [
+            lambda matches: matches.named("absent"),
+            lambda matches: matches[Key("absent", int)],
+            lambda matches: matches.all(Key("absent", int)),
+            lambda matches: matches.to(_AbsentField),
+            lambda matches: matches.tagged("absent"),
+        ],
+        ids=["named", "key", "all", "to", "tagged"],
+    )
+    def test_looking_up_an_absent_entry_does_not_add_it(self, look_up: Callable[[Matches], object]) -> None:
+        matches = Matches([Match(0, 1, name="name", tags=["tag"])])
+
+        look_up(matches)
+
+        assert list(matches.names) == ["name"]
+        assert list(matches.tags) == ["tag"]
+
+    def test_removing_the_last_match_of_a_name_and_a_tag(self) -> None:
+        last = Match(1, 2, name="last", tags=["last"])
+        matches = Matches([Match(0, 1, name="kept", tags=["kept"]), last])
+        assert list(matches.names) == list(matches.tags) == ["kept", "last"]
+
+        matches.remove(last)
+
+        assert list(matches.names) == list(matches.tags) == ["kept"]
+
     def test_base(self) -> None:
         matches = Matches()
         matches.append(self.match1)
@@ -234,6 +289,53 @@ class TestMatchesClass:
         assert slice_matches[0] == self.match2
         assert slice_matches[1] == self.match3
 
+    def test_get_slices_of_markers(self) -> None:
+        markers = Matches().markers
+        first, second, third = (Match(start, start + 1, marker=True) for start in range(3))
+        markers.extend([first, second, third])
+
+        slice_markers = markers[1:]
+
+        assert isinstance(slice_markers, Markers)
+        assert list(slice_markers) == [second, third]
+
+    def test_markers_constructor(self) -> None:
+        marker = Match(0, 1, marker=True)
+
+        markers = Markers([marker], "abc")
+
+        assert list(markers) == markers.at_index(0) == [marker]
+        assert markers.input_string == "abc"
+        with pytest.raises(AssertionError):
+            Markers([Match(0, 1)], "abc")
+
+    @pytest.mark.parametrize("looked_up", [True, False])
+    @pytest.mark.parametrize("marker", [True, False])
+    @pytest.mark.parametrize(
+        "add",
+        [
+            lambda matches, refused, accepted: matches.append(refused),
+            lambda matches, refused, accepted: matches.insert(0, refused),
+            lambda matches, refused, accepted: matches.__setitem__(0, refused),
+            lambda matches, refused, accepted: matches.__setitem__(slice(0, 1), [accepted, refused]),
+        ],
+        ids=["append", "insert", "index", "slice"],
+    )
+    def test_refused_match(
+        self, add: Callable[[Matches | Markers, Match, Match], None], marker: bool, looked_up: bool
+    ) -> None:
+        first, second = Match(0, 2, marker=marker), Match(2, 4, marker=marker)
+        accepted, refused = Match(4, 6, marker=marker), Match(6, 8, marker=not marker)
+        matches = Markers([first, second]) if marker else Matches([first, second])
+        if looked_up:
+            assert matches.at_index(0) == [first]
+
+        with pytest.raises(AssertionError, match="should not be added"):
+            add(matches, refused, accepted)
+
+        assert list(matches) == [first, second]
+        assert [matches.at_index(index) for index in (0, 2, 4, 6)] == [[first], [second], [], []]
+
     def test_remove_slices(self) -> None:
         matches = Matches()
         matches.append(self.match1)
@@ -274,6 +376,268 @@ class TestMatchesClass:
         assert matches[0] == self.match1
         assert matches[1] == self.match4
         assert matches[2] == self.match3
+
+    def test_lookups_after_an_addition(self) -> None:
+        kept = Match(0, 2, name="kept", tags=["kept"])
+        added = Match(3, 5, name="new", tags=["new"])
+        matches = Matches([kept])
+        self._look_up(matches)
+        assert matches.max_end == 2
+
+        matches.append(added)
+
+        assert matches.max_end == 5
+        assert matches.named("new") == matches.tagged("new") == [added]
+        assert matches.starting(3) == matches.ending(5) == matches.at_index(4) == [added]
+
+    def test_lookups_after_an_insertion_before_others(self) -> None:
+        first, last, inserted = (Match(0, 2, value=value, name="name", tags=["tag"]) for value in "abc")
+        for index, expected in (
+            (0, [inserted, first, last]),
+            (-1, [first, inserted, last]),
+            (2, [first, last, inserted]),
+        ):
+            matches = Matches([first, last])
+            self._look_up(matches)
+
+            matches.insert(index, inserted)
+
+            assert list(matches) == expected
+            assert matches.named("name") == matches.tagged("tag") == expected
+            assert matches.starting(0) == matches.ending(2) == matches.at_index(1) == expected
+
+    def test_appending_does_not_build_the_lookups_again(self) -> None:
+        matches = Matches([Match(0, 2, name="kept", tags=["kept"])])
+
+        def lookups() -> list[int]:
+            return [
+                id(lookup)
+                for lookup in (
+                    matches._name_dict,
+                    matches._tag_dict,
+                    matches._start_dict,
+                    matches._end_dict,
+                    matches._index_dict,
+                )
+            ]
+
+        built = lookups()
+
+        matches.append(Match(3, 5))
+        matches.extend([Match(5, 6), Match(6, 7)])
+
+        assert lookups() == built
+
+    @pytest.mark.parametrize("index", [1, slice(1, 2)])
+    def test_lookups_after_a_replacement(self, index: int | slice) -> None:
+        kept = Match(0, 2, name="kept", tags=["kept"])
+        replaced = Match(2, 6, name="old", tags=["old"])
+        added = Match(3, 5, name="new", tags=["new"])
+        matches = Matches([kept, replaced])
+        self._look_up(matches)
+
+        if isinstance(index, slice):
+            matches[index] = iter([added])
+        else:
+            matches[index] = added
+
+        assert list(matches) == [kept, added]
+        assert matches.max_end == 5
+        assert list(matches.names) == ["kept", "new"]
+        assert list(matches.tags) == ["kept", "new"]
+        assert matches.named("old") == matches.tagged("old") == []
+        assert matches.starting(2) == matches.ending(6) == matches.at_index(2) == []
+        assert matches.named("new") == matches.tagged("new") == [added]
+        assert matches.starting(3) == matches.ending(5) == matches.at_index(4) == [added]
+        assert [hole.span for hole in matches.holes()] == [(2, 3)]
+
+    def test_remove_a_match_changed_after_a_lookup(self) -> None:
+        kept = Match(0, 2, name="kept", tags=["kept"])
+        changed = Match(2, 5, name="old", tags=["old"])
+        matches = Matches([kept, changed])
+        self._look_up(matches)
+
+        changed.start, changed.end, changed.name, changed.tags = 3, 4, "new", ["new"]
+        matches.remove(changed)
+
+        assert list(matches) == [kept]
+        assert matches.max_end == 2
+        assert list(matches.names) == ["kept"]
+        assert list(matches.tags) == ["kept"]
+        for name in "old", "new":
+            assert matches.named(name) == matches.tagged(name) == []
+        for index in range(2, 6):
+            assert matches.starting(index) == matches.ending(index + 1) == matches.at_index(index) == []
+
+    def test_remove_the_match_itself_before_an_equal_one(self) -> None:
+        first, second = Match(0, 2, tags=["a"]), Match(0, 2, tags=["b"])
+        matches = Matches([first, second])
+
+        matches.remove(second)
+        assert len(matches) == 1
+        assert matches[0] is first
+
+        matches.remove(second)
+        assert not matches
+        with pytest.raises(ValueError):  # noqa: PT011
+            matches.remove(second)
+
+    def test_max_end_after_a_removal(self) -> None:
+        matches = Matches([Match(0, 2), Match(1, 3), Match(4, 6)])
+
+        matches.remove(matches[2])
+        assert matches.max_end == 3
+
+        matches.append(Match(3, 5))
+        assert matches.max_end == 5
+
+        del matches[:]
+        assert matches.max_end == 0
+
+    def test_position_lookups_of_a_match_moved_before_any_lookup(self) -> None:
+        first, moved = Match(0, 1), Match(0, 2)
+        matches = Matches([first, moved])
+
+        moved.start, moved.end = 4, 6
+
+        assert matches.next(first) == [moved]
+        assert matches.range() == [first, moved]
+        assert [hole.span for hole in matches.holes()] == [(1, 4)]
+        assert matches.max_end == 6
+
+    def test_changing_the_result_of_at_index_leaves_the_matches_unchanged(self) -> None:
+        match = Match(3, 5)
+        matches = Matches([match], "abcdefg")
+
+        matches.at_index(3).clear()
+
+        assert matches.at_index(3) == [match]
+        assert [hole.span for hole in matches.holes()] == [(0, 3), (5, 7)]
+
+    def test_conflicting_of_a_match_moved_after_a_lookup(self) -> None:
+        moved, other = Match(0, 2), Match(3, 5)
+        matches = Matches([moved, other])
+        assert matches.at_index(0) == [moved]
+
+        moved.start, moved.end = 4, 6
+
+        assert matches.conflicting(moved) == [other]
+
+    def test_conflicting_of_a_match_that_is_not_in_the_matches(self) -> None:
+        before, across, after = Match(0, 2), Match(1, 4), Match(6, 8)
+        matches = Matches([before, across, after])
+
+        assert matches.conflicting(Match(1, 3)) == [before, across]
+        assert matches.conflicting(Match(4, 6)) == []
+
+    def test_conflicting_of_an_empty_match(self) -> None:
+        matches = Matches([Match(0, 2), Match(1, 1)])
+
+        assert matches.conflicting(Match(1, 1)) == []
+
+    def test_conflicting_leaves_out_equal_matches(self) -> None:
+        match, equal, other = Match(0, 2), Match(0, 2), Match(1, 3)
+        matches = Matches([match, equal, other])
+
+        assert matches.conflicting(match) == [other]
+
+    def test_conflicting_leaves_out_a_match_whose_value_differs_from_itself(self) -> None:
+        match, other = Match(0, 3, value=float("nan")), Match(2, 4)
+        matches = Matches([match, other])
+
+        assert matches.conflicting(match) == [other]
+
+    def test_conflicting_does_not_format_a_match_without_conflict(self) -> None:
+        formatted: list[str] = []
+        match = Match(0, 3, formatter=formatted.append, input_string="abc")
+        matches = Matches([match])
+
+        assert matches.conflicting(match) == []
+        assert formatted == []
+
+    @pytest.mark.parametrize(("accepted", "expected"), [("a", 0), ("b", 1), ("ab", 0)])
+    def test_predicate_chooses_between_equal_matches(self, accepted: str, expected: int) -> None:
+        equal = [Match(1, 3, tags=["a"]), Match(1, 3, tags=["b"])]
+        wide, last = Match(0, 3), Match(2, 5)
+        matches = Matches([*equal, wide, last])
+
+        def accepts(match: Match) -> bool:
+            return any(tag in accepted for tag in match.tags)
+
+        for found in (
+            matches.conflicting(last, accepts),
+            matches.at_span((0, 3), accepts),
+            matches.at_match(wide, accepts),
+        ):
+            assert len(found) == 1
+            assert found[0] is equal[expected]
+
+        assert matches.conflicting(last, accepts, 0) is equal[expected]
+        assert matches.at_span((0, 3), accepts, 0) is equal[expected]
+        assert matches.at_match(wide, accepts, 0) is equal[expected]
+        assert matches.conflicting(last, accepts, 1) is None
+
+    def test_equal_matches_without_a_predicate(self) -> None:
+        first, second = Match(1, 3, tags=["a"]), Match(1, 3, tags=["b"])
+        wide, last = Match(0, 3), Match(2, 5)
+        matches = Matches([first, second, wide, last])
+
+        assert [id(match) for match in matches.conflicting(last)] == [id(first), id(wide)]
+        assert matches.conflicting(last, 0) is first
+        assert matches.conflicting(last, 1) is wide
+        assert matches.conflicting(last, index=1) is wide
+        assert matches.conflicting(last, 2) is None
+
+        assert [id(match) for match in matches.at_span((0, 3))] == [id(wide), id(first), id(last)]
+        assert matches.at_span((0, 3), 1) is first
+        assert matches.at_span((0, 3), 2) is last
+        assert matches.at_span((0, 3), 3) is None
+        assert [id(match) for match in matches.at_span((1, 3))] == [id(first), id(second), id(wide), id(last)]
+
+    def test_at_an_empty_span(self) -> None:
+        before, across, after = Match(0, 3), Match(2, 5), Match(3, 6)
+        matches = Matches([before, across, after])
+
+        assert matches.at_span((3, 3)) == matches.at_match(Match(3, 3)) == [across, after]
+        assert matches.at_span((0, 0)) == [before]
+        assert matches.at_span((6, 6)) == []
+        assert matches.at_span((2, 4)) == matches.at_match(Match(2, 4)) == [before, across, after]
+
+    def test_conflicting_asks_its_predicate_once_about_each_other_match(self) -> None:
+        first, second, last = Match(0, 4), Match(0, 4), Match(1, 5)
+        matches = Matches([first, second, last])
+        asked: list[int] = []
+
+        assert matches.conflicting(last, lambda match: asked.append(id(match))) == []
+        assert asked == [id(first), id(second)]
+
+    def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
+        read = 0
+
+        class CountedMatch(Match):
+            def __getattribute__(self, name: str) -> Any:
+                nonlocal read
+                read += name == "end"
+                return super().__getattribute__(name)
+
+        matches = Matches([CountedMatch(i, i + 1) for i in range(20)])
+        assert matches.max_end == 20
+        read = 0
+
+        matches.reverse()
+        assert [match.start for match in matches] == list(reversed(range(20)))
+        matches.clear()
+
+        assert not matches
+        assert read == 0
+
+    @staticmethod
+    def _look_up(matches: Matches) -> None:
+        assert matches.names
+        assert matches.tags
+        assert matches.starting(0)
+        assert matches.ending(2)
+        assert matches.at_index(0)
 
     def test_constructor(self) -> None:
         matches = Matches([self.match1, self.match2, self.match3, self.match4])
@@ -505,6 +869,63 @@ class TestMaches:
         assert kvalues.values_list["words"][2].value == "Two"
         assert kvalues.values_list["words"][3].value == "Three"
 
+    @pytest.mark.parametrize("enforce_list", [False, True])
+    def test_to_dict_leaves_a_declared_list_unchanged(self, enforce_list: bool) -> None:
+        declared = ["Ultimate", "Collector"]
+        rebulk = Rebulk().string("UCE", name="edition", value=declared).string("Ext", name="edition", value="Extended")
+
+        result = rebulk.matches("UCE Ext").to_dict(enforce_list=enforce_list)
+        assert result == {"edition": ["Ultimate", "Collector", "Extended"]}
+        assert declared == ["Ultimate", "Collector"]
+
+        if not enforce_list:
+            assert result.values_list["edition"] == [["Ultimate", "Collector"], "Extended"]
+
+        assert rebulk.matches("UCE").to_dict(enforce_list=enforce_list) == {"edition": ["Ultimate", "Collector"]}
+
+    @pytest.mark.parametrize("options", [{}, {"first_value": True}, {"enforce_list": True}])
+    def test_to_dict_gives_its_own_lists(self, options: dict[str, bool]) -> None:
+        declared = ["Ultimate", "Collector"]
+        matches = Rebulk().string("UCE", name="edition", value=declared).matches("UCE")
+
+        result = matches.to_dict(**options)
+        result["edition"].append("changed")
+        for value in result.values_list["edition"]:
+            assert value == ["Ultimate", "Collector"]
+            value.append("changed")
+
+        assert declared == ["Ultimate", "Collector"]
+        assert matches.to_dict(**options) == {"edition": ["Ultimate", "Collector"]}
+
+    def test_to_dict_gives_its_own_list_after_a_scalar(self) -> None:
+        declared = ["Ultimate", "Collector"]
+        rebulk = Rebulk().string("Ext", name="edition", value="Extended").string("UCE", name="edition", value=declared)
+
+        result = rebulk.matches("Ext UCE").to_dict()
+        assert result == {"edition": ["Extended", ["Ultimate", "Collector"]]}
+
+        result["edition"][1].append("changed")
+        assert declared == ["Ultimate", "Collector"]
+        assert result.values_list["edition"] == ["Extended", ["Ultimate", "Collector"]]
+
+    @pytest.mark.parametrize("enforce_list", [False, True])
+    @pytest.mark.parametrize("value", [["Ultimate", "Collector"], []])
+    def test_to_dict_gives_a_repeated_list_once(self, value: list[str], enforce_list: bool) -> None:
+        rebulk = Rebulk().string("UCE", name="edition", value=value).string("Ext", name="edition", value="Extended")
+
+        assert rebulk.matches("UCE UCE").to_dict(enforce_list=enforce_list) == {"edition": value}
+        assert rebulk.matches("UCE Ext UCE").to_dict(enforce_list=enforce_list) == {"edition": [*value, "Extended"]}
+        assert rebulk.matches("Ext UCE UCE").to_dict(enforce_list=enforce_list) == {"edition": ["Extended", value]}
+
+    @pytest.mark.parametrize("enforce_list", [False, True])
+    def test_to_dict_keeps_a_different_list(self, enforce_list: bool) -> None:
+        rebulk = Rebulk().string("UCE", name="edition", value=["Ultimate", "Collector"])
+        rebulk.string("Dir", name="edition", value=["Director"])
+
+        result = rebulk.matches("UCE Dir UCE Dir").to_dict(enforce_list=enforce_list)
+
+        assert result == {"edition": ["Ultimate", "Collector", ["Director"]]}
+
     def test_chains(self) -> None:
         input_string = "wordX 10 20 30 40 wordA, wordB, wordC 70 80 wordX"
 
@@ -556,6 +977,15 @@ class TestMaches:
         chain_after = matches.chain_after(c_end, " ,", end=10000, predicate=lambda match: match.name == "digit")
         assert len(chain_after) == 2
         assert [match.value for match in chain_after] == ["70", "80"]
+
+    def test_chain_past_the_end_of_the_input_string(self) -> None:
+        first, last = Match(0, 2), Match(8, 10)
+        matches = Matches([first, last], "ab-")
+
+        assert matches.chain_before(8, "-") == []
+        assert matches.chain_before(10, "-") == [last]
+        assert matches.chain_after(2, "-") == []
+        assert matches.chain_after(0, "-") == [first]
 
     def test_holes(self) -> None:
         input_string = "1" * 10 + "2" * 10 + "3" * 10 + "4" * 10 + "5" * 10 + "6" * 10 + "7" * 10
@@ -609,6 +1039,53 @@ class TestMaches:
 
         assert len(holes) == 4
         assert [hole.value for hole in holes] == ["Test hole ", " with ", " separators ", " included"]
+
+    @pytest.mark.parametrize(
+        ("input_string", "expected"),
+        [("a--b", ["a", "-b"]), ("a---b", ["a", "-", "b"]), ("-a", ["-a"]), ("a-", ["a"])],
+    )
+    def test_holes_beginning_with_a_separator(self, input_string: str, expected: list[str]) -> None:
+        assert [hole.value for hole in Matches(input_string=input_string).holes(seps="-")] == expected
+
+    def test_holes_separator_after_a_match(self) -> None:
+        matches = Matches([Match(5, 9)], "a--b x264-c")
+
+        assert [hole.value for hole in matches.holes(seps="-")] == ["a", "-b ", "-c"]
+
+    @pytest.mark.parametrize("position", [2, 3])
+    def test_holes_empty_match_on_the_last_character(self, position: int) -> None:
+        matches = Matches([Match(0, 2), Match(position, position)], "abc")
+
+        assert [hole.span for hole in matches.holes()] == [(2, 3)]
+        assert [hole.span for hole in matches.holes(1, 3)] == [(2, 3)]
+
+    def test_holes_seps_of_an_empty_input_string(self) -> None:
+        assert Matches(input_string="").holes(seps="-") == []
+
+    def test_holes_seps_without_an_input_string(self) -> None:
+        with pytest.raises(AssertionError, match="input_string must be defined"):
+            Matches([Match(0, 2)]).holes(seps="-")
+
+    def test_holes_seps_past_the_end_of_the_input_string(self) -> None:
+        matches = Matches([Match(0, 2), Match(8, 10)], "abc")
+
+        assert [hole.span for hole in matches.holes(seps="-")] == [(2, 8)]
+        assert matches.holes(seps="-") == matches.holes()
+
+    def test_holes_from_a_match(self) -> None:
+        input_string = "ab cd ef"
+        matches = Matches([Match(6, 8, input_string=input_string)], input_string)
+
+        assert not matches.holes(6)
+        assert not matches.holes(6, seps=" ")
+        assert [hole.span for hole in matches.holes(4, seps=" ")] == [(4, 5)]
+
+    def test_holes_of_a_slice(self) -> None:
+        input_string = "ab cd ef"
+        matches = Matches([Match(0, 2), Match(3, 5)], input_string)
+
+        assert [hole.value for hole in matches[1:].holes()] == ["ab ", " ef"]
+        assert [hole.value for hole in matches[1:].holes(seps=" ")] == ["ab", " ef"]
 
 
 class TestNamedMultiple:
