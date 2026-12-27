@@ -24,7 +24,7 @@ from rebulk.test.default_rules_module import (
 
 from ..match import Match, Matches
 from ..rebulk import Rebulk
-from ..rules import AppendTags, Consequence, RemoveMatch, RemoveTags, RenameMatch, Rule, Rules
+from ..rules import AppendMatch, AppendTags, Consequence, RemoveMatch, RemoveTags, RenameMatch, Rule, Rules
 from . import rules_module as rm
 from .rules_module import Rule0, Rule1, Rule1Disabled, Rule2, Rule3
 
@@ -485,3 +485,96 @@ def test_rules_dependency_on_unregistered_instance_resolves_to_class() -> None:
     rules = Rules(Rule1, DependsOnUnregisteredRule1Instance)
 
     rules.execute_all_rules(Matches(), {})
+
+
+def _count_comparisons(monkeypatch: pytest.MonkeyPatch, consequence: Consequence, length: int, step: int) -> int:
+    compared = 0
+    equal = Match.__eq__
+
+    def counting_equal(self: Match, other: object) -> bool:
+        nonlocal compared
+        compared += 1
+        return equal(self, other)
+
+    def match(position: int, name: str) -> Match:
+        return Match(position, position + 1, name=name, value=position)
+
+    matches = Matches([match(position, "held") for position in range(length)])
+    if isinstance(consequence, AppendMatch):
+        given = [match(position, "added") for position in range(0, length, step)]
+    else:
+        # Equal copies and held matches are both looked up.
+        given = [match(position, "held") if position % 3 else matches[position] for position in range(0, length, step)]
+    with monkeypatch.context() as patch:
+        patch.setattr(Match, "__eq__", counting_equal)
+        consequence.then(matches, given, None)
+
+    changed = [match for match in matches if match.name != "held" or match.tags]
+    if isinstance(consequence, RemoveMatch):
+        assert len(matches) == length - len(given)
+    else:
+        assert len(changed) == len(given)
+    return compared
+
+
+@pytest.mark.parametrize("step", [1, 2])
+@pytest.mark.parametrize(
+    "consequence",
+    [AppendMatch(), RemoveMatch(), RenameMatch("renamed"), AppendTags(["tag"])],
+    ids=lambda c: type(c).__name__,
+)
+def test_consequences_compare_matches_in_proportion_to_their_number(
+    monkeypatch: pytest.MonkeyPatch, consequence: Consequence, step: int
+) -> None:
+    comparisons = _count_comparisons(monkeypatch, consequence, 100, step)
+
+    assert 0 < comparisons <= 4 * 100
+    assert _count_comparisons(monkeypatch, consequence, 200, step) <= 2 * comparisons + 4
+
+
+def test_consequences_look_for_a_match_moved_after_a_lookup() -> None:
+    moved = Match(0, 1, value="a")
+    matches = Matches([moved, Match(4, 5, value="b")])
+    assert matches.starting(0) == [moved]
+    moved.start, moved.end = 2, 3
+
+    assert AppendMatch().then(matches, [Match(2, 3, value="a")], None) == []
+    assert RemoveMatch().then(matches, [Match(0, 1, value="a")], None) == []
+    assert RemoveMatch().then(matches, [Match(2, 3, value="a")], None) == [moved]
+    assert [match.value for match in matches] == ["b"]
+
+
+def test_append_match_adds_once_matches_equal_to_each_other() -> None:
+    first, second = Match(0, 1, value="a"), Match(0, 1, value="a")
+    matches = Matches()
+
+    (appended,) = AppendMatch().then(matches, [first, second, first], None)
+
+    assert appended is first
+    assert len(matches) == 1
+
+
+def test_append_match_compares_with_the_name_of_the_matches_it_renamed() -> None:
+    matches = Matches()
+
+    appended = AppendMatch("name").then(matches, [Match(0, 1, value="a"), Match(0, 1, value="a", name="name")], None)
+
+    assert len(appended) == len(matches) == 1
+
+
+def test_remove_match_takes_as_many_equal_matches_as_given_in_their_order() -> None:
+    held = [Match(0, 1, value="a") for _ in range(3)]
+    matches = Matches(held)
+
+    removed = RemoveMatch().then(matches, [Match(0, 1, value="a"), held[2], None], None)
+
+    assert [id(match) for match in removed] == [id(held[0]), id(held[2])]
+    assert [id(match) for match in matches] == [id(held[1])]
+
+
+def test_remove_match_takes_a_match_held_twice_as_many_times_as_given() -> None:
+    match, other = Match(0, 1, value="a"), Match(2, 3, value="b")
+    matches = Matches([match, other, match, match])
+
+    assert len(RemoveMatch().then(matches, [match, match], None)) == 2
+    assert [held.value for held in matches] == ["b", "a"]
