@@ -13,6 +13,7 @@ from ..key import Key
 from ..match import Markers, Match, Matches
 from ..pattern import RePattern, StringPattern
 from ..rebulk import Rebulk
+from ..rules import AppendMatch, RemoveMatch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1341,7 +1342,10 @@ class _Counted:
 
 
 @pytest.mark.parametrize("options", [{}, {"enforce_list": True}, {"first_value": True}])
-def test_to_dict_compares_values_in_proportion_to_their_number(options: dict[str, bool]) -> None:
+def test_to_dict_compares_values_in_proportion_to_their_number(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, bool]
+) -> None:
+    monkeypatch.setattr("rebulk.utils._HASHED_LIKE_EQUAL", {_Counted})
     for length in (100, 200):
         # Each value is there twice, so that some are compared.
         matches = Matches([Match(i, i + 1, name="n", value=_Counted(i // 2)) for i in range(length)])
@@ -1382,3 +1386,45 @@ def test_to_dict_keeps_a_value_that_differs_from_itself() -> None:
 
     assert len(converted["n"]) == 2
     assert len(converted.values_list["n"]) == 1
+
+
+class _Size:
+    """
+    Value whose hash differs from the one of an equal value, as the quantities of guessit.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Size) and float(self.text) == float(other.text)
+
+    def __hash__(self) -> int:
+        return hash(self.text)
+
+
+@pytest.mark.parametrize("wrap", [lambda size: size, lambda size: (size,)])
+def test_equal_values_with_other_hashes_are_equal(wrap: Callable[[_Size], Any]) -> None:
+    one, two, equal = _Size("1"), _Size("2"), _Size("1.0")
+    values = [wrap(size) for size in (one, two, equal)]
+
+    converted = Matches([Match(i, i + 1, name="n", value=value) for i, value in enumerate(values)]).to_dict()
+    assert converted["n"] == values[:2]
+    assert len(converted.values_list["n"]) == 2
+
+    same_span = Matches([Match(0, 5, value=value) for value in values])
+    assert len(same_span.conflicting(Match(0, 9))) == 2
+    assert len(same_span.at_span((0, 5))) == 3
+    assert len(same_span.chain_before(5, "")) == 2
+    assert len(same_span.chain_after(0, "")) == 2
+
+    parents = Matches([Match(0, 5, parent=Match(0, 9, value=value)) for value in values])
+    assert len(parents.conflicting(Match(0, 9))) == 2
+
+
+def test_consequences_find_an_equal_value_with_another_hash() -> None:
+    held = [Match(0, 5, value=_Size("2")), Match(0, 5, value=_Size("1"))]
+    given = Match(0, 5, value=_Size("1.0"))
+
+    assert AppendMatch().then(Matches(held), [given], None) == []
+    assert RemoveMatch().then(Matches(held), [given], None) == [held[1]]
