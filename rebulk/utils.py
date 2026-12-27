@@ -5,6 +5,7 @@ Various utilities functions
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Container, Iterable, Iterator, MutableSet
 from types import GeneratorType
 from typing import Any, TypeVar
@@ -177,6 +178,38 @@ class _Ref:
 
     def __hash__(self) -> int:
         return id(self.value)
+
+
+def hash_or_none(value: Any) -> int | None:
+    """
+    Hash of the value, None when it has none. Two values with other hashes are not equal, but one with no hash may be
+    equal to any other: {1} equals frozenset({1}).
+    """
+    try:
+        return hash(value)
+    except Exception:
+        # Not only TypeError: a writable memoryview raises ValueError.
+        return None
+
+
+class EqualitySet:
+    """
+    Values held to tell whether another one is there, as in a list, compared only with those that may be equal to it.
+    """
+
+    def __init__(self, values: Iterable[Any] = ()) -> None:
+        self._by_hash: defaultdict[int | None, list[Any]] = defaultdict(list)
+        for value in values:
+            self.add(value)
+
+    def add(self, value: Any) -> None:
+        self._by_hash[hash_or_none(value)].append(value)
+
+    def __contains__(self, value: Any) -> bool:
+        value_hash = hash_or_none(value)
+        if value_hash is None:
+            return any(value in values for values in self._by_hash.values())
+        return value in self._by_hash.get(value_hash, ()) or value in self._by_hash.get(None, ())
 
 
 class IdentitySet(MutableSet[Any]):  # pragma: no cover
