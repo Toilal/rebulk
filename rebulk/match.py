@@ -143,6 +143,13 @@ class _HeldMatches:
     def __contains__(self, match: Match) -> bool:
         if id(match) in self._ids:
             return True
+        if not self._equals_held(match):
+            return False
+        # It is met again at each position of its span.
+        self._ids.add(id(match))
+        return True
+
+    def _equals_held(self, match: Match) -> bool:
         group = self._groups.get(self._key(match))
         if group is None:
             return False
