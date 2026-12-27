@@ -578,3 +578,50 @@ def test_remove_match_takes_a_match_held_twice_as_many_times_as_given() -> None:
 
     assert len(RemoveMatch().then(matches, [match, match], None)) == 2
     assert [held.value for held in matches] == ["b", "a"]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("equal", [False, True])
+@pytest.mark.parametrize(
+    "consequence", [AppendMatch(), RemoveMatch(), RenameMatch("renamed")], ids=lambda c: type(c).__name__
+)
+def test_consequences_compare_matches_of_one_span_in_proportion_to_their_number(
+    monkeypatch: pytest.MonkeyPatch, consequence: Consequence, equal: bool, order: int
+) -> None:
+    compared = 0
+    equal_matches = Match.__eq__
+
+    def counting_equal(self: Match, other: object) -> bool:
+        nonlocal compared
+        compared += 1
+        return equal_matches(self, other)
+
+    monkeypatch.setattr(Match, "__eq__", counting_equal)
+    for length in (100, 200):
+        held = [Match(0, 5, value=0 if equal else i) for i in range(length)]
+        copies = [Match(0, 5, value=0 if equal else i) for i in range(length)][::order]
+        matches = Matches(held)
+        compared = 0
+
+        consequence.then(matches, [*copies, *held], None)
+
+        assert compared <= 8 * length
+
+
+def test_consequences_find_the_first_match_of_the_sequence_whose_value_is_equal() -> None:
+    held = [Match(0, 5, value=value) for value in ({2}, frozenset({1}), {1}, frozenset({1}))]
+
+    for given in ({1}, frozenset({1})):
+        matches = Matches(held)
+        removed = RemoveMatch().then(matches, [Match(0, 5, value=given) for _ in range(4)], None)
+        assert [id(match) for match in removed] == [id(match) for match in held[1:]]
+        assert [id(match) for match in matches] == [id(held[0])]
+
+
+def test_append_match_finds_an_equal_match_whose_parent_it_renames() -> None:
+    parent = Match(0, 5, value="p")
+    child = Match(1, 3, name="named", value="c", parent=parent)
+    matches = Matches([child])
+    copy = Match(1, 3, name="named", value="c", parent=parent)
+
+    assert AppendMatch("named").then(matches, [parent, copy], None) == [parent]
