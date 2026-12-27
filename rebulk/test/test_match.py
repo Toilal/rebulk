@@ -611,6 +611,39 @@ class TestMatchesClass:
         assert matches.conflicting(last, lambda match: asked.append(id(match))) == []
         assert asked == [id(first), id(second)]
 
+    def test_conflicting_gives_once_the_equal_matches_of_each_span_in_their_order(self) -> None:
+        named, equal, unnamed = Match(1, 3, name="a"), Match(1, 3, name="a", tags=["equal"]), Match(1, 3)
+        longer, start, covering = Match(1, 4), Match(0, 2), Match(0, 5)
+        matches = Matches([longer, named, unnamed, covering, equal, start])
+
+        found = matches.conflicting(covering)
+        accepted = matches.conflicting(covering, lambda match: match.name != "a" or bool(match.tags))
+
+        assert [id(match) for match in found] == [id(start), id(longer), id(named), id(unnamed)]
+        assert [id(match) for match in accepted] == [id(start), id(longer), id(unnamed), id(equal)]
+
+    def test_conflicting_compares_matches_in_proportion_to_their_number(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        compared = 0
+        equal = Match.__eq__
+
+        def counting_equal(match: Match, other: object) -> bool:
+            nonlocal compared
+            compared += 1
+            return equal(match, other)
+
+        def count(length: int) -> int:
+            nonlocal compared
+            compared = 0
+            # Two equal matches at each position, so that some are compared.
+            matches = Matches([Match(position, position + 1) for position in range(length) for _ in range(2)])
+            assert len(matches.conflicting(Match(0, length))) == length
+            return compared
+
+        monkeypatch.setattr(Match, "__eq__", counting_equal)
+
+        assert 0 < count(100) <= 2 * 100
+        assert count(200) <= 2 * count(100)
+
     def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
         read = 0
 
