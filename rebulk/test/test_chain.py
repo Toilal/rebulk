@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import re
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -1532,6 +1532,77 @@ def test_chain_breaker_is_given_the_matches_of_each_repetition() -> None:
         ["a", "1", "2"],
         ["a", "1", "2", "3"],
         ["a", "1", "2", "4"],
+    ]
+
+
+def _count_indexed_matches(monkeypatch: pytest.MonkeyPatch, length: int, breaker: Any) -> int:
+    indexed = 0
+    add_match = Matches._add_match
+
+    def counting_add_match(self: Matches, match: Match) -> None:
+        nonlocal indexed
+        indexed += 1
+        add_match(self, match)
+
+    def read_name(self: Match) -> str | None:
+        nonlocal indexed
+        indexed += 1
+        return cast("str | None", self.__dict__["name"])
+
+    def write_name(self: Match, name: str | None) -> None:
+        self.__dict__["name"] = name
+
+    rebulk = Rebulk()
+    rebulk.chain(chain_breaker=breaker, children=True).regex(r"(?P<digit>\d)", tags=["tag"]).repeater("+")
+    with monkeypatch.context() as patch:
+        patch.setattr(Matches, "_add_match", counting_add_match)
+        patch.setattr(Match, "name", property(read_name, write_name), raising=False)
+        assert rebulk.matches("12" * (length // 2))
+    return indexed
+
+
+@pytest.mark.parametrize(
+    "breaker",
+    [
+        lambda matches: False,
+        lambda matches: matches[-1].raw == "2",
+        lambda matches: len(matches.named("digit")) > 1 and matches.named("digit")[-1].raw == "2",
+        lambda matches: matches.tagged("tag")[-1].raw == "2",
+    ],
+    ids=["never", "last", "named", "tagged"],
+)
+def test_chain_breaker_indexes_the_matches_in_proportion_to_the_repetitions(
+    monkeypatch: pytest.MonkeyPatch, breaker: Any
+) -> None:
+    indexed = _count_indexed_matches(monkeypatch, 100, breaker)
+
+    assert indexed > 0
+    assert _count_indexed_matches(monkeypatch, 200, breaker) <= 2.1 * indexed
+
+
+def test_chain_breaker_is_given_a_sequence_of_its_own() -> None:
+    given: list[tuple[list[str | None], ...]] = []
+
+    def chain_breaker(matches: Matches) -> bool:
+        lookups = (list(matches), matches.named("digit"), matches.tagged("tag"), matches.range(0, 9))
+        given.append(tuple([match.raw for match in found] for found in lookups))
+        refused = matches[-1].raw == "3"
+        del matches[:]
+        return refused
+
+    rebulk = Rebulk()
+    chain: Any = rebulk.chain(chain_breaker=chain_breaker)
+    chain.regex("a", name="letter").regex(r"\d", name="digit", tags=["tag"]).repeater("+").regex("z", name="letter")
+
+    (found,) = rebulk.matches("a1234z")
+    assert [match.raw for match in found.children] == ["a", "1", "2", "4", "z"]
+    assert given == [
+        (["a"], [], [], ["a"]),
+        *(
+            (["a", *digits], digits, digits, ["a", *digits])
+            for digits in (["1"], ["1", "2"], ["1", "2", "3"], ["1", "2", "4"])
+        ),
+        (["a", "1", "2", "4", "z"], ["1", "2", "4"], ["1", "2", "4"], ["a", "1", "2", "4", "z"]),
     ]
 
 
