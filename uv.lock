@@ -1143,7 +1143,7 @@ wheels = [
 
 [[package]]
 name = "rebulk"
-version = "6.1.0"
+version = "6.1.1"
 source = { editable = "." }
 
 [package.optional-dependencies]
