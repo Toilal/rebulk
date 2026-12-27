@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import inspect
 from abc import ABCMeta, abstractmethod
+from collections import defaultdict
 from itertools import groupby
 from logging import getLogger
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from . import debug
+from .match import Match
 from .toposort import toposort
 from .utils import is_iterable
 
@@ -19,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from types import ModuleType
 
-    from .match import Match, Matches
+    from .match import Matches
 
 log = getLogger(__name__).log
 
@@ -142,6 +144,39 @@ class Rule(CustomRule):
             cons.then(matches, when_response, context)
 
 
+class _HeldMatches:
+    """
+    Matches of a sequence by span, to look one up without comparing it with all the others: equal matches share it.
+    """
+
+    def __init__(self, matches: Matches) -> None:
+        self._by_span: defaultdict[tuple[int, int], list[tuple[int, Match]]] = defaultdict(list)
+        for index, match in enumerate(matches):
+            self.add(index, match)
+
+    def add(self, index: int, match: Match) -> None:
+        self._by_span[match.span].append((index, match))
+
+    def find(self, match: Any) -> tuple[int, Match] | None:
+        """
+        Index of the match itself when it is held, else of the first match equal to it, with the match found.
+        """
+        if not isinstance(match, Match):
+            return None
+        candidates = self._by_span.get(match.span, [])
+        for index, held in candidates:
+            if held is match:
+                return index, held
+        for index, held in candidates:
+            if held == match:
+                return index, held
+        return None
+
+    def discard(self, index: int, match: Match) -> None:
+        candidates = self._by_span[match.span]
+        candidates[:] = [candidate for candidate in candidates if candidate[0] != index]
+
+
 class RemoveMatch(Consequence):
     """
     Remove matches returned by then, and return the ones that were held in the sequence
@@ -149,26 +184,28 @@ class RemoveMatch(Consequence):
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         if is_iterable(when_response):
-            ret = []
-            when_response = list(when_response)
-            taken = set()
-            for match in when_response:
-                if id(match) in taken and not any(held is match for held in matches):
-                    continue
-                removed = self._remove(matches, match)
-                if removed is not None:
-                    taken.add(id(match))
-                    ret.append(removed)
-            return ret
-        return self._remove(matches, when_response)
+            return self._remove(matches, list(when_response))
+        removed = self._remove(matches, [when_response])
+        return removed[0] if removed else None
 
     @staticmethod
-    def _remove(matches: Matches, match: Match) -> Match | None:
-        if match not in matches:
-            return None
-        held = match if any(item is match for item in matches) else matches[matches.index(match)]
-        matches.remove(held)
-        return held
+    def _remove(matches: Matches, given: list[Match]) -> list[Match]:
+        held_matches = _HeldMatches(matches)
+        removed: dict[int, Match] = {}
+        taken = set()
+        for match in given:
+            found = held_matches.find(match)
+            if found is None:
+                continue
+            index, held = found
+            if id(match) in taken and held is not match:
+                continue
+            taken.add(id(match))
+            held_matches.discard(index, held)
+            removed[index] = held
+        for index in sorted(removed, reverse=True):
+            del matches[index]
+        return list(removed.values())
 
 
 class AppendMatch(Consequence):
@@ -183,10 +220,12 @@ class AppendMatch(Consequence):
         if is_iterable(when_response):
             ret = []
             when_response = list(when_response)
+            held_matches = _HeldMatches(matches)
             for match in when_response:
-                if match not in matches:
+                if held_matches.find(match) is None:
                     if self.match_name:
                         match.name = self.match_name
+                    held_matches.add(len(matches), match)
                     matches.append(match)
                     ret.append(match)
             return ret
@@ -210,7 +249,8 @@ class RenameMatch(Consequence):
 
     def then(self, matches: Matches, when_response: Any, context: dict[str, Any] | None) -> Any:
         given = list(when_response) if is_iterable(when_response) else [when_response]
-        found = [match for match in given if match in matches]
+        held_matches = _HeldMatches(matches)
+        found = [match for match in given if held_matches.find(match) is not None]
         removed = self.remove.then(matches, given, context)
         # The next consequences of a rule look for the held match with the one given to this one.
         for match in found + removed:

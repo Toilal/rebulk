@@ -52,6 +52,10 @@ dev = [
     "tox-uv",
 ]
 
+[tool.uv.dependency-groups]
+# filelock, needed by tox and pre-commit, gets its security fixes on 3.11+ only.
+dev = { requires-python = ">=3.11" }
+
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]
 build-backend = "uv_build"
