@@ -122,21 +122,18 @@ class _HeldMatches:
         for match in matches:
             self.add(match)
 
-    @staticmethod
-    def _with_parents(match: Match) -> list[Match]:
-        """
-        The match and its parents, which are all compared to tell whether two matches are equal.
-        """
-        matches = [match]
-        while (parent := matches[-1].parent) is not None:
-            matches.append(parent)
-        return matches
+    @classmethod
+    def _key(cls, match: Match) -> tuple[Any, ...]:
+        if match.parent is None:
+            return match.start, match.end, match.name
+        return match.start, match.end, match.name, cls._key(match.parent)
 
-    def _key(self, match: Match) -> tuple[Any, ...]:
-        return tuple((item.start, item.end, item.name) for item in self._with_parents(match))
+    @classmethod
+    def _values(cls, match: Match) -> tuple[Any, ...]:
+        return (match.value,) if match.parent is None else (match.value, cls._values(match.parent))
 
     def _values_hash(self, match: Match) -> int | None:
-        values = tuple(item.value for item in self._with_parents(match))
+        values = self._values(match)
         try:
             return hash(values)
         except Exception:
