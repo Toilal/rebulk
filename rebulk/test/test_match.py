@@ -1428,3 +1428,26 @@ def test_consequences_find_an_equal_value_with_another_hash() -> None:
 
     assert AppendMatch().then(Matches(held), [given], None) == []
     assert RemoveMatch().then(Matches(held), [given], None) == [held[1]]
+
+
+@pytest.mark.parametrize("one_span", [False, True])
+def test_to_dict_with_details_compares_matches_in_proportion_to_their_number(
+    monkeypatch: pytest.MonkeyPatch, one_span: bool
+) -> None:
+    compared = 0
+    equal_matches = Match.__eq__
+
+    def counting_equal(self: Match, other: object) -> bool:
+        nonlocal compared
+        compared += 1
+        return equal_matches(self, other)
+
+    monkeypatch.setattr(Match, "__eq__", counting_equal)
+    for length in (100, 200):
+        matches = Matches([Match(0 if one_span else i, 200, name="n", value=i // 2) for i in range(length)])
+        compared = 0
+
+        converted = matches.to_dict(details=True)
+
+        assert compared <= 3 * length
+        assert len(converted["n"]) == (length / 2 if one_span else length)

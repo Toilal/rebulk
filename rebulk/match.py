@@ -875,10 +875,11 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype: dict
         """
         ret: MatchesDict[Any] = MatchesDict()
-        listed: dict[str | None, EqualitySet] = defaultdict(EqualitySet)
+        held: type[_HeldMatches | EqualitySet] = _HeldMatches if details else EqualitySet
+        listed: dict[str | None, _HeldMatches | EqualitySet] = defaultdict(held)
         seen_lists: dict[str | None, EqualitySet] = defaultdict(EqualitySet)
         # Items of the lists of the result, once a value is looked for in them.
-        items: dict[str | None, EqualitySet] = {}
+        items: dict[str | None, _HeldMatches | EqualitySet] = {}
         for match in sorted(self):
             value = match if details else _copy_list(match.value)
             ret.matches[match.name].append(match)
@@ -897,7 +898,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                         ret[match.name] = [ret[match.name]]
                     else:
                         if match.name not in items:
-                            items[match.name] = EqualitySet(ret[match.name])
+                            items[match.name] = held(ret[match.name])
                         if value in items[match.name]:
                             continue
                         items[match.name].add(value)
