@@ -725,6 +725,20 @@ class TestMatchesClass:
         assert [id(found) for found in matches.chain_after(0, "")] == [id(match)]
         assert [id(found) for found in matches.at_span((0, 3))] == [id(match)]
 
+    def test_chain_lookups_compare_once_a_match_equal_to_another(self) -> None:
+        formatted: list[str | None] = []
+
+        def formatter(raw: str | None) -> str | None:
+            formatted.append(raw)
+            return raw
+
+        text = "a" * 100
+        matches = Matches([Match(0, 100, formatter=formatter, input_string=text) for _ in range(2)], text)
+
+        assert len(matches.chain_after(0, "")) == 1
+        assert len(matches.chain_before(100, "")) == 1
+        assert len(formatted) <= 10
+
     def test_lookups_compare_the_names_and_the_parents(self) -> None:
         parents = [Match(0, 5, value="a"), Match(0, 5, value="b"), Match(0, 5, value="a")]
         by_parent = [Match(1, 3, parent=parent) for parent in parents]
