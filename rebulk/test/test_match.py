@@ -662,8 +662,32 @@ class TestMatchesClass:
                 Matches([Match(0, 5, parent=Match(0, 5 + i)) for i in range(length)]).conflicting(Match(0, 9)),
                 length,
             ),
+            lambda length: (
+                Matches([Match(0, 5, parent=Match(0, 5, name=str(i))) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (
+                Matches([Match(0, 5, parent=Match(0, 5, value=i)) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (
+                Matches(
+                    [Match(0, 5, parent=Match(0, 5, parent=Match(0, 5, value=i))) for i in range(length)]
+                ).conflicting(Match(0, 9)),
+                length,
+            ),
         ],
-        ids=["chain_before", "chain_after", "at_span", "names", "values", "parents"],
+        ids=[
+            "chain_before",
+            "chain_after",
+            "at_span",
+            "names",
+            "values",
+            "parents",
+            "parent names",
+            "parent values",
+            "grandparents",
+        ],
     )
     def test_lookups_compare_matches_in_proportion_to_their_number(
         self, monkeypatch: pytest.MonkeyPatch, lookup: Callable[[int], tuple[list[Match], int]]

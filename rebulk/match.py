@@ -117,20 +117,28 @@ class _HeldMatches:
 
     def __init__(self, matches: Iterable[Match] = ()) -> None:
         self._ids: set[int] = set()
-        # Matches whose value is not read yet, and the others by hash of their value, None when it has no hash.
+        # Matches whose values are not read yet, and the others by hash of their values, None when one has no hash.
         self._groups: dict[Any, tuple[list[Match], defaultdict[int | None, list[Match]]]] = {}
         for match in matches:
             self.add(match)
 
     @staticmethod
-    def _key(match: Match) -> tuple[Any, ...]:
-        return match.start, match.end, match.name, match.parent.span if match.parent is not None else None
+    def _with_parents(match: Match) -> list[Match]:
+        """
+        The match and its parents, which are all compared to tell whether two matches are equal.
+        """
+        matches = [match]
+        while (parent := matches[-1].parent) is not None:
+            matches.append(parent)
+        return matches
 
-    @staticmethod
-    def _value_hash(match: Match) -> int | None:
-        value = match.value
+    def _key(self, match: Match) -> tuple[Any, ...]:
+        return tuple((item.start, item.end, item.name) for item in self._with_parents(match))
+
+    def _values_hash(self, match: Match) -> int | None:
+        values = tuple(item.value for item in self._with_parents(match))
         try:
-            return hash(value)
+            return hash(values)
         except Exception:
             # Not only TypeError: a writable memoryview raises ValueError.
             return None
@@ -153,15 +161,15 @@ class _HeldMatches:
         group = self._groups.get(self._key(match))
         if group is None:
             return False
-        unread, by_value = group
+        unread, by_values = group
         for held in unread:
-            by_value[self._value_hash(held)].append(held)
+            by_values[self._values_hash(held)].append(held)
         unread.clear()
-        value_hash = self._value_hash(match)
-        if value_hash is None:
+        values_hash = self._values_hash(match)
+        if values_hash is None:
             # {1} has no hash and equals frozenset({1}), which has one.
-            return any(match in candidates for candidates in by_value.values())
-        return match in by_value.get(value_hash, ()) or match in by_value.get(None, ())
+            return any(match in candidates for candidates in by_values.values())
+        return match in by_values.get(values_hash, ()) or match in by_values.get(None, ())
 
 
 class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
