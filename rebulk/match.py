@@ -28,7 +28,7 @@ from typing import (
 from .debug import defined_at
 from .key import Key
 from .loose import ensure_list, filter_index
-from .utils import is_iterable
+from .utils import EqualitySet, hash_or_none, is_iterable
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -133,12 +133,7 @@ class _HeldMatches:
         return (match.value,) if match.parent is None else (match.value, cls._values(match.parent))
 
     def _values_hash(self, match: Match) -> int | None:
-        values = self._values(match)
-        try:
-            return hash(values)
-        except Exception:
-            # Not only TypeError: a writable memoryview raises ValueError.
-            return None
+        return hash_or_none(self._values(match))
 
     def add(self, match: Match) -> None:
         self._ids.add(id(match))
@@ -164,7 +159,6 @@ class _HeldMatches:
         unread.clear()
         values_hash = self._values_hash(match)
         if values_hash is None:
-            # {1} has no hash and equals frozenset({1}), which has one.
             return any(match in candidates for candidates in by_values.values())
         return match in by_values.get(values_hash, ()) or match in by_values.get(None, ())
 
@@ -881,16 +875,20 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype: dict
         """
         ret: MatchesDict[Any] = MatchesDict()
-        seen_lists: dict[str | None, list[Any]] = defaultdict(list)
+        listed: dict[str | None, EqualitySet] = defaultdict(EqualitySet)
+        seen_lists: dict[str | None, EqualitySet] = defaultdict(EqualitySet)
+        # Items of the lists of the result, once a value is looked for in them.
+        items: dict[str | None, EqualitySet] = {}
         for match in sorted(self):
             value = match if details else _copy_list(match.value)
             ret.matches[match.name].append(match)
-            if not enforce_list and value not in ret.values_list[match.name]:
+            if not enforce_list and value not in listed[match.name]:
+                listed[match.name].add(_copy_list(value))
                 ret.values_list[match.name].append(_copy_list(value))
             if isinstance(value, list):
                 if value in seen_lists[match.name]:
                     continue
-                seen_lists[match.name].append(_copy_list(value))
+                seen_lists[match.name].add(_copy_list(value))
             if match.name in ret:
                 if not first_value:
                     if not isinstance(ret[match.name], list):
@@ -898,8 +896,11 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                             continue
                         ret[match.name] = [ret[match.name]]
                     else:
-                        if value in ret[match.name]:
+                        if match.name not in items:
+                            items[match.name] = EqualitySet(ret[match.name])
+                        if value in items[match.name]:
                             continue
+                        items[match.name].add(value)
                     ret[match.name].append(value)
             else:
                 if enforce_list and not isinstance(value, list):

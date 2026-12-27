@@ -1320,3 +1320,65 @@ if TYPE_CHECKING:
     def _to_dict_reveal_types(matches: Matches) -> None:
         # enforce_list=True -> every value is a list (predictable, typable)
         assert_type(matches.to_dict(enforce_list=True)["x"], list[Any])
+
+
+class _Counted:
+    """
+    Value that counts the comparisons with it.
+    """
+
+    compared = 0
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        _Counted.compared += 1
+        return isinstance(other, _Counted) and self.value == other.value
+
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+
+@pytest.mark.parametrize("options", [{}, {"enforce_list": True}, {"first_value": True}])
+def test_to_dict_compares_values_in_proportion_to_their_number(options: dict[str, bool]) -> None:
+    for length in (100, 200):
+        # Each value is there twice, so that some are compared.
+        matches = Matches([Match(i, i + 1, name="n", value=_Counted(i // 2)) for i in range(length)])
+        _Counted.compared = 0
+
+        values = matches.to_dict(**options)
+
+        assert _Counted.compared <= 3 * length
+        if "first_value" not in options:
+            assert len(values["n"]) == length / 2
+
+
+@pytest.mark.parametrize(
+    ("values", "expected", "listed"),
+    [
+        ([1, 1.0, "a", True, "a"], [1, "a"], [1, "a"]),
+        ([{1}, frozenset({1}), {2}], [{1}, {2}], [{1}, {2}]),
+        ([frozenset({1}), {1}, {2}], [frozenset({1}), {2}], [frozenset({1}), {2}]),
+        # The items of a first list value are the values already there.
+        ([["a", "b"], "b", ["a", "b"], "c"], ["a", "b", "c"], [["a", "b"], "b", "c"]),
+        (["a", ["a"], ["a"], "b", "a"], ["a", ["a"], "b"], ["a", ["a"], "b"]),
+    ],
+)
+def test_to_dict_keeps_once_equal_values(values: list[Any], expected: list[Any], listed: list[Any]) -> None:
+    matches = Matches([Match(i, i + 1, name="n", value=value) for i, value in enumerate(values)])
+
+    converted = matches.to_dict()
+
+    assert repr(converted["n"]) == repr(expected)
+    assert repr(converted.values_list["n"]) == repr(listed)
+
+
+def test_to_dict_keeps_a_value_that_differs_from_itself() -> None:
+    nan = float("nan")
+    matches = Matches([Match(i, i + 1, name="n", value=nan) for i in range(3)])
+
+    converted = matches.to_dict()
+
+    assert len(converted["n"]) == 2
+    assert len(converted.values_list["n"]) == 1
