@@ -110,6 +110,51 @@ class MatchesDict(OrderedDict[str | None, _V]):
         self.values_list: dict[str | None, list[Any]] = defaultdict(list)
 
 
+class _HeldMatches:
+    """
+    Matches held to tell whether another one equals any of them, comparing it only with those that may be equal to it.
+    """
+
+    def __init__(self, matches: Iterable[Match] = ()) -> None:
+        self._ids: set[int] = set()
+        # Matches whose value is not read yet, and the others by hash of their value, None when it has no hash.
+        self._groups: dict[Any, tuple[list[Match], defaultdict[int | None, list[Match]]]] = {}
+        for match in matches:
+            self.add(match)
+
+    @staticmethod
+    def _key(match: Match) -> tuple[Any, ...]:
+        return match.start, match.end, match.name, match.parent.span if match.parent is not None else None
+
+    @staticmethod
+    def _value_hash(match: Match) -> int | None:
+        try:
+            return hash(match.value)
+        except TypeError:
+            return None
+
+    def add(self, match: Match) -> None:
+        self._ids.add(id(match))
+        unread, _ = self._groups.setdefault(self._key(match), ([], defaultdict(list)))
+        unread.append(match)
+
+    def __contains__(self, match: Match) -> bool:
+        if id(match) in self._ids:
+            return True
+        group = self._groups.get(self._key(match))
+        if group is None:
+            return False
+        unread, by_value = group
+        for held in unread:
+            by_value[self._value_hash(held)].append(held)
+        unread.clear()
+        value_hash = self._value_hash(match)
+        if value_hash is None:
+            # {1} has no hash and equals frozenset({1}), which has one.
+            return any(match in candidates for candidates in by_value.values())
+        return match in by_value.get(value_hash, ()) or match in by_value.get(None, ())
+
+
 class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
     """
     A custom list[Match] that automatically maintains name, tag, start and end lookup structures.
@@ -498,6 +543,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             position = position.start
 
         chain = _BaseMatches._base()
+        held = _HeldMatches()
         position = min(self.max_end, position)
 
         for i in reversed(range(start, position)):
@@ -505,7 +551,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             filtered_matches = [index_match for index_match in index_matches if not predicate or predicate(index_match)]
             if filtered_matches:
                 for chain_match in filtered_matches:
-                    if chain_match not in chain:
+                    if chain_match not in held:
+                        held.add(chain_match)
                         chain.append(chain_match)
             elif not self._is_separator(i, seps):
                 break
@@ -553,6 +600,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if hasattr(position, "end"):
             position = position.end
         chain = _BaseMatches._base()
+        held = _HeldMatches()
 
         end = self.max_end if end is None else min(self.max_end, end)
 
@@ -561,7 +609,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             filtered_matches = [index_match for index_match in index_matches if not predicate or predicate(index_match)]
             if filtered_matches:
                 for chain_match in filtered_matches:
-                    if chain_match not in chain:
+                    if chain_match not in held:
+                        held.add(chain_match)
                         chain.append(chain_match)
             elif not self._is_separator(i, seps):
                 break
@@ -708,12 +757,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
 
         overlapping = {id(at_match): at_match for i in range(*match.span) for at_match in self.at_index(i)}
         ret = _BaseMatches._base()
-        # Equal matches share their span.
-        kept_by_span = defaultdict(_BaseMatches._base, {match.span: [match]})
+        held = _HeldMatches([match])
         for at_match in overlapping.values():
-            kept = kept_by_span[at_match.span]
-            if at_match not in kept and (not predicate or predicate(at_match)):
-                kept.append(at_match)
+            if at_match not in held and (not predicate or predicate(at_match)):
+                held.add(at_match)
                 ret.append(at_match)
 
         return filter_index(ret, None, index)
@@ -759,8 +806,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             predicate, index = None, predicate if index is None else index
 
         merged = self.at_index(span[0], predicate)
+        held = _HeldMatches(merged)
         for marker in self.at_index(max(span[0], span[1] - 1), predicate):
-            if marker not in merged:
+            if marker not in held:
+                held.add(marker)
                 merged.append(marker)
 
         return filter_index(merged, None, index)

@@ -644,6 +644,105 @@ class TestMatchesClass:
         assert 0 < count(100) <= 2 * 100
         assert count(200) <= 2 * count(100)
 
+    @pytest.mark.parametrize(
+        "lookup",
+        [
+            lambda length: (Matches([Match(i, i + 1) for i in range(length)]).chain_before(length, ""), length),
+            lambda length: (Matches([Match(i, i + 1) for i in range(length)]).chain_after(0, ""), length),
+            lambda length: (
+                Matches([Match(i, 9 + 2 * length - i) for i in range(length)]).at_span((length, 9 + length)),
+                length,
+            ),
+            lambda length: (
+                Matches([Match(0, 5, name=str(i)) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (Matches([Match(0, 5, value=i) for i in range(length)]).conflicting(Match(0, 9)), length),
+            lambda length: (
+                Matches([Match(0, 5, parent=Match(0, 5 + i)) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+        ],
+        ids=["chain_before", "chain_after", "at_span", "names", "values", "parents"],
+    )
+    def test_lookups_compare_matches_in_proportion_to_their_number(
+        self, monkeypatch: pytest.MonkeyPatch, lookup: Callable[[int], tuple[list[Match], int]]
+    ) -> None:
+        compared = 0
+        equal = Match.__eq__
+
+        def counting_equal(match: Match, other: object) -> bool:
+            nonlocal compared
+            compared += 1
+            return equal(match, other)
+
+        monkeypatch.setattr(Match, "__eq__", counting_equal)
+        for length in (100, 200):
+            compared = 0
+            found, expected = lookup(length)
+            assert len(found) == expected
+            assert compared <= 2 * length
+
+    @pytest.mark.parametrize(
+        ("first", "second", "equal"),
+        [
+            ("a", "a", True),
+            ("a", "b", False),
+            (1, 1.0, True),
+            ([1], [1], True),
+            ([1], [2], False),
+            ({1}, frozenset({1}), True),
+            (frozenset({1}), {1}, True),
+            (float("nan"), float("nan"), False),
+        ],
+    )
+    def test_lookups_leave_out_a_match_whose_value_equals_another(self, first: Any, second: Any, equal: bool) -> None:
+        # The two matches are met at different positions of the chain, or at both ends of the span.
+        held, other, wide = Match(1, 3, value=first), Match(1, 3, value=second), Match(0, 4)
+        matches = Matches([held, other], "abcd")
+        expected = [id(held)] if equal else [id(held), id(other)]
+
+        assert [id(match) for match in matches.conflicting(wide)] == expected
+        assert [id(match) for match in matches.chain_before(3, "")] == expected
+        assert [id(match) for match in matches.chain_after(1, "")] == expected
+        assert [id(match) for match in matches.at_span((0, 3))] == expected
+
+    def test_lookups_leave_out_a_match_met_again_whose_value_differs_from_itself(self) -> None:
+        # Values kept alive have hashes of their own.
+        values: list[float] = []
+
+        def not_a_number(raw: str | None) -> float:
+            values.append(float("nan"))
+            return values[-1]
+
+        match = Match(0, 3, formatter=not_a_number, input_string="abc")
+        matches = Matches([match], "abc")
+
+        assert [id(found) for found in matches.chain_before(3, "")] == [id(match)]
+        assert [id(found) for found in matches.chain_after(0, "")] == [id(match)]
+        assert [id(found) for found in matches.at_span((0, 3))] == [id(match)]
+
+    def test_lookups_compare_the_names_and_the_parents(self) -> None:
+        parents = [Match(0, 5, value="a"), Match(0, 5, value="b"), Match(0, 5, value="a")]
+        by_parent = [Match(1, 3, parent=parent) for parent in parents]
+        named = [Match(1, 3, name=name) for name in ("a", "b", "a")]
+
+        assert [id(match) for match in Matches(by_parent).conflicting(Match(0, 9))] == [id(m) for m in by_parent[:2]]
+        assert [id(match) for match in Matches(named).conflicting(Match(0, 9))] == [id(m) for m in named[:2]]
+
+    def test_lookups_do_not_format_matches_with_nothing_to_compare_with(self) -> None:
+        formatted: list[str | None] = []
+
+        def match(start: int, name: str) -> Match:
+            return Match(start, start + 1, name=name, formatter=formatted.append, input_string="abc")
+
+        matches = Matches([match(0, "a"), match(0, "b"), match(1, "a")], "abc")
+
+        assert len(matches.conflicting(Match(0, 3))) == 3
+        assert len(matches.chain_before(3, "c")) == len(matches.chain_after(0, "c")) == 3
+        assert len(matches.at_span((0, 2))) == 3
+        assert formatted == []
+
     def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
         read = 0
 
