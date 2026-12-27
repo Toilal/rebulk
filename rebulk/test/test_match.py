@@ -694,6 +694,9 @@ class TestMatchesClass:
             ({1}, frozenset({1}), True),
             (frozenset({1}), {1}, True),
             (float("nan"), float("nan"), False),
+            (memoryview(bytearray(b"a")), memoryview(bytearray(b"a")), True),
+            (memoryview(bytearray(b"a")), memoryview(b"a"), True),
+            (memoryview(bytearray(b"a")), memoryview(bytearray(b"b")), False),
         ],
     )
     def test_lookups_leave_out_a_match_whose_value_equals_another(self, first: Any, second: Any, equal: bool) -> None:

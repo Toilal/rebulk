@@ -128,9 +128,11 @@ class _HeldMatches:
 
     @staticmethod
     def _value_hash(match: Match) -> int | None:
+        value = match.value
         try:
-            return hash(match.value)
-        except TypeError:
+            return hash(value)
+        except Exception:
+            # Not only TypeError: a writable memoryview raises ValueError.
             return None
 
     def add(self, match: Match) -> None:
