@@ -707,12 +707,16 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             predicate, index = None, predicate if index is None else index
 
         overlapping = {id(at_match): at_match for i in range(*match.span) for at_match in self.at_index(i)}
-        ret = _BaseMatches._base([match])
+        ret = _BaseMatches._base()
+        # Equal matches share their span.
+        kept_by_span = defaultdict(_BaseMatches._base, {match.span: [match]})
         for at_match in overlapping.values():
-            if at_match not in ret and (not predicate or predicate(at_match)):
+            kept = kept_by_span[at_match.span]
+            if at_match not in kept and (not predicate or predicate(at_match)):
+                kept.append(at_match)
                 ret.append(at_match)
 
-        return filter_index(ret[1:], None, index)
+        return filter_index(ret, None, index)
 
     @overload
     def at_match(self, match: Match, predicate: int) -> Match | None: ...
