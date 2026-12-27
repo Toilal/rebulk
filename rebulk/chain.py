@@ -470,18 +470,24 @@ class Chain(Pattern):
         if raw_chain_part_matches:
             grouped_matches_dict = self._group_by_match_index(chain_part_matches)
             grouped_raw_matches_dict = self._group_by_match_index(raw_chain_part_matches)
+            breaker = None if chain_part.is_hidden else self.chain_breaker
+            accepted = Matches(current_chain_matches, input_string) if breaker else None
 
             for match_index, grouped_raw_matches in grouped_raw_matches_dict.items():
                 offset = next_position(grouped_raw_matches[-1])
 
                 grouped_matches = [] if chain_part.is_hidden else grouped_matches_dict.get(match_index, [])
                 new_steps = self._steps_of(chain_part, grouped_raw_matches, grouped_matches)
-                if (
-                    chain_part.is_hidden
-                    or not self.chain_breaker
-                    or not self.chain_breaker(Matches(current_chain_matches + grouped_matches, input_string))
-                ):
+                # The breaker may keep or change the sequence it is given.
+                refused = (
+                    breaker is not None
+                    and accepted is not None
+                    and breaker(accepted._followed_by(grouped_matches, current_chain_matches + grouped_matches))
+                )
+                if not refused:
                     current_chain_matches.extend(grouped_matches)
+                    if accepted is not None:
+                        accepted.extend(grouped_matches)
                 elif grouped_matches:
                     for step in new_steps:
                         step.matches, step.position = [], None

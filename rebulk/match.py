@@ -215,6 +215,22 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if self._max_end is not None:
             self._max_end = max(self._max_end, match.end)
 
+    def _followed_by(self, added: list[Match], matches: list[Match]) -> Self:
+        """
+        Sequence of the matches of this one followed by the ones added, all given in a list that it keeps as its own.
+
+        It starts with a copy of the lookups by name and tag, instead of building them again from all the matches.
+        """
+        followed = type(self)(input_string=self.input_string)
+        for match in added:
+            followed._check_match(match)
+        followed._delegate = matches
+        followed.__name_dict = defaultdict(_BaseMatches._base, {k: v.copy() for k, v in self._name_dict.items()})
+        followed.__tag_dict = defaultdict(_BaseMatches._base, {k: v.copy() for k, v in self._tag_dict.items()})
+        for match in added:
+            followed._add_match(match)
+        return followed
+
     @overload
     def previous(self, match: Match, predicate: int) -> Match | None: ...
     @overload
