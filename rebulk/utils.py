@@ -5,7 +5,9 @@ Various utilities functions
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Container, Iterable, Iterator, MutableSet
+from datetime import date, datetime
 from types import GeneratorType
 from typing import Any, TypeVar
 
@@ -177,6 +179,43 @@ class _Ref:
 
     def __hash__(self) -> int:
         return id(self.value)
+
+
+_HASHED_LIKE_EQUAL = {type(None), bool, int, float, complex, str, bytes, frozenset, date, datetime}
+
+
+def hash_or_none(value: Any) -> int | None:
+    """
+    Hash of the value when it tells it apart from others, else None: it has no hash, or its class may give another one
+    to an equal value. A value with None may be equal to any other: {1} equals frozenset({1}).
+    """
+    return hash(value) if _is_hashed_like_equal(value) else None
+
+
+def _is_hashed_like_equal(value: Any) -> bool:
+    if type(value) is tuple:
+        return all(_is_hashed_like_equal(item) for item in value)
+    return type(value) in _HASHED_LIKE_EQUAL
+
+
+class EqualitySet:
+    """
+    Values held to tell whether another one is there, as in a list, compared only with those that may be equal to it.
+    """
+
+    def __init__(self, values: Iterable[Any] = ()) -> None:
+        self._by_hash: defaultdict[int | None, list[Any]] = defaultdict(list)
+        for value in values:
+            self.add(value)
+
+    def add(self, value: Any) -> None:
+        self._by_hash[hash_or_none(value)].append(value)
+
+    def __contains__(self, value: Any) -> bool:
+        value_hash = hash_or_none(value)
+        if value_hash is None:
+            return any(value in values for values in self._by_hash.values())
+        return value in self._by_hash.get(value_hash, ()) or value in self._by_hash.get(None, ())
 
 
 class IdentitySet(MutableSet[Any]):  # pragma: no cover

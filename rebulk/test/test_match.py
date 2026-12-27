@@ -13,6 +13,7 @@ from ..key import Key
 from ..match import Markers, Match, Matches
 from ..pattern import RePattern, StringPattern
 from ..rebulk import Rebulk
+from ..rules import AppendMatch, RemoveMatch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -611,6 +612,179 @@ class TestMatchesClass:
         assert matches.conflicting(last, lambda match: asked.append(id(match))) == []
         assert asked == [id(first), id(second)]
 
+    def test_conflicting_gives_once_the_equal_matches_of_each_span_in_their_order(self) -> None:
+        named, equal, unnamed = Match(1, 3, name="a"), Match(1, 3, name="a", tags=["equal"]), Match(1, 3)
+        longer, start, covering = Match(1, 4), Match(0, 2), Match(0, 5)
+        matches = Matches([longer, named, unnamed, covering, equal, start])
+
+        found = matches.conflicting(covering)
+        accepted = matches.conflicting(covering, lambda match: match.name != "a" or bool(match.tags))
+
+        assert [id(match) for match in found] == [id(start), id(longer), id(named), id(unnamed)]
+        assert [id(match) for match in accepted] == [id(start), id(longer), id(unnamed), id(equal)]
+
+    def test_conflicting_compares_matches_in_proportion_to_their_number(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        compared = 0
+        equal = Match.__eq__
+
+        def counting_equal(match: Match, other: object) -> bool:
+            nonlocal compared
+            compared += 1
+            return equal(match, other)
+
+        def count(length: int) -> int:
+            nonlocal compared
+            compared = 0
+            # Two equal matches at each position, so that some are compared.
+            matches = Matches([Match(position, position + 1) for position in range(length) for _ in range(2)])
+            assert len(matches.conflicting(Match(0, length))) == length
+            return compared
+
+        monkeypatch.setattr(Match, "__eq__", counting_equal)
+
+        assert 0 < count(100) <= 2 * 100
+        assert count(200) <= 2 * count(100)
+
+    @pytest.mark.parametrize(
+        "lookup",
+        [
+            lambda length: (Matches([Match(i, i + 1) for i in range(length)]).chain_before(length, ""), length),
+            lambda length: (Matches([Match(i, i + 1) for i in range(length)]).chain_after(0, ""), length),
+            lambda length: (
+                Matches([Match(i, 9 + 2 * length - i) for i in range(length)]).at_span((length, 9 + length)),
+                length,
+            ),
+            lambda length: (
+                Matches([Match(0, 5, name=str(i)) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (Matches([Match(0, 5, value=i) for i in range(length)]).conflicting(Match(0, 9)), length),
+            lambda length: (
+                Matches([Match(0, 5, parent=Match(0, 5 + i)) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (
+                Matches([Match(0, 5, parent=Match(0, 5, name=str(i))) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (
+                Matches([Match(0, 5, parent=Match(0, 5, value=i)) for i in range(length)]).conflicting(Match(0, 9)),
+                length,
+            ),
+            lambda length: (
+                Matches(
+                    [Match(0, 5, parent=Match(0, 5, parent=Match(0, 5, value=i))) for i in range(length)]
+                ).conflicting(Match(0, 9)),
+                length,
+            ),
+        ],
+        ids=[
+            "chain_before",
+            "chain_after",
+            "at_span",
+            "names",
+            "values",
+            "parents",
+            "parent names",
+            "parent values",
+            "grandparents",
+        ],
+    )
+    def test_lookups_compare_matches_in_proportion_to_their_number(
+        self, monkeypatch: pytest.MonkeyPatch, lookup: Callable[[int], tuple[list[Match], int]]
+    ) -> None:
+        compared = 0
+        equal = Match.__eq__
+
+        def counting_equal(match: Match, other: object) -> bool:
+            nonlocal compared
+            compared += 1
+            return equal(match, other)
+
+        monkeypatch.setattr(Match, "__eq__", counting_equal)
+        for length in (100, 200):
+            compared = 0
+            found, expected = lookup(length)
+            assert len(found) == expected
+            assert compared <= 2 * length
+
+    @pytest.mark.parametrize(
+        ("first", "second", "equal"),
+        [
+            ("a", "a", True),
+            ("a", "b", False),
+            (1, 1.0, True),
+            ([1], [1], True),
+            ([1], [2], False),
+            ({1}, frozenset({1}), True),
+            (frozenset({1}), {1}, True),
+            (float("nan"), float("nan"), False),
+            (memoryview(bytearray(b"a")), memoryview(bytearray(b"a")), True),
+            (memoryview(bytearray(b"a")), memoryview(b"a"), True),
+            (memoryview(bytearray(b"a")), memoryview(bytearray(b"b")), False),
+        ],
+    )
+    def test_lookups_leave_out_a_match_whose_value_equals_another(self, first: Any, second: Any, equal: bool) -> None:
+        # The two matches are met at different positions of the chain, or at both ends of the span.
+        held, other, wide = Match(1, 3, value=first), Match(1, 3, value=second), Match(0, 4)
+        matches = Matches([held, other], "abcd")
+        expected = [id(held)] if equal else [id(held), id(other)]
+
+        assert [id(match) for match in matches.conflicting(wide)] == expected
+        assert [id(match) for match in matches.chain_before(3, "")] == expected
+        assert [id(match) for match in matches.chain_after(1, "")] == expected
+        assert [id(match) for match in matches.at_span((0, 3))] == expected
+
+    def test_lookups_leave_out_a_match_met_again_whose_value_differs_from_itself(self) -> None:
+        # Values kept alive have hashes of their own.
+        values: list[float] = []
+
+        def not_a_number(raw: str | None) -> float:
+            values.append(float("nan"))
+            return values[-1]
+
+        match = Match(0, 3, formatter=not_a_number, input_string="abc")
+        matches = Matches([match], "abc")
+
+        assert [id(found) for found in matches.chain_before(3, "")] == [id(match)]
+        assert [id(found) for found in matches.chain_after(0, "")] == [id(match)]
+        assert [id(found) for found in matches.at_span((0, 3))] == [id(match)]
+
+    def test_chain_lookups_compare_once_a_match_equal_to_another(self) -> None:
+        formatted: list[str | None] = []
+
+        def formatter(raw: str | None) -> str | None:
+            formatted.append(raw)
+            return raw
+
+        text = "a" * 100
+        matches = Matches([Match(0, 100, formatter=formatter, input_string=text) for _ in range(2)], text)
+
+        assert len(matches.chain_after(0, "")) == 1
+        assert len(matches.chain_before(100, "")) == 1
+        assert len(formatted) <= 10
+
+    def test_lookups_compare_the_names_and_the_parents(self) -> None:
+        parents = [Match(0, 5, value="a"), Match(0, 5, value="b"), Match(0, 5, value="a")]
+        by_parent = [Match(1, 3, parent=parent) for parent in parents]
+        named = [Match(1, 3, name=name) for name in ("a", "b", "a")]
+
+        assert [id(match) for match in Matches(by_parent).conflicting(Match(0, 9))] == [id(m) for m in by_parent[:2]]
+        assert [id(match) for match in Matches(named).conflicting(Match(0, 9))] == [id(m) for m in named[:2]]
+
+    def test_lookups_do_not_format_matches_with_nothing_to_compare_with(self) -> None:
+        formatted: list[str | None] = []
+
+        def match(start: int, name: str) -> Match:
+            return Match(start, start + 1, name=name, formatter=formatted.append, input_string="abc")
+
+        matches = Matches([match(0, "a"), match(0, "b"), match(1, "a")], "abc")
+
+        assert len(matches.conflicting(Match(0, 3))) == 3
+        assert len(matches.chain_before(3, "c")) == len(matches.chain_after(0, "c")) == 3
+        assert len(matches.at_span((0, 2))) == 3
+        assert formatted == []
+
     def test_reversing_and_clearing_do_not_read_every_match_at_each_step(self) -> None:
         read = 0
 
@@ -1147,3 +1321,133 @@ if TYPE_CHECKING:
     def _to_dict_reveal_types(matches: Matches) -> None:
         # enforce_list=True -> every value is a list (predictable, typable)
         assert_type(matches.to_dict(enforce_list=True)["x"], list[Any])
+
+
+class _Counted:
+    """
+    Value that counts the comparisons with it.
+    """
+
+    compared = 0
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __eq__(self, other: object) -> bool:
+        _Counted.compared += 1
+        return isinstance(other, _Counted) and self.value == other.value
+
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+
+@pytest.mark.parametrize("options", [{}, {"enforce_list": True}, {"first_value": True}])
+def test_to_dict_compares_values_in_proportion_to_their_number(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, bool]
+) -> None:
+    monkeypatch.setattr("rebulk.utils._HASHED_LIKE_EQUAL", {_Counted})
+    for length in (100, 200):
+        # Each value is there twice, so that some are compared.
+        matches = Matches([Match(i, i + 1, name="n", value=_Counted(i // 2)) for i in range(length)])
+        _Counted.compared = 0
+
+        values = matches.to_dict(**options)
+
+        assert _Counted.compared <= 3 * length
+        if "first_value" not in options:
+            assert len(values["n"]) == length / 2
+
+
+@pytest.mark.parametrize(
+    ("values", "expected", "listed"),
+    [
+        ([1, 1.0, "a", True, "a"], [1, "a"], [1, "a"]),
+        ([{1}, frozenset({1}), {2}], [{1}, {2}], [{1}, {2}]),
+        ([frozenset({1}), {1}, {2}], [frozenset({1}), {2}], [frozenset({1}), {2}]),
+        # The items of a first list value are the values already there.
+        ([["a", "b"], "b", ["a", "b"], "c"], ["a", "b", "c"], [["a", "b"], "b", "c"]),
+        (["a", ["a"], ["a"], "b", "a"], ["a", ["a"], "b"], ["a", ["a"], "b"]),
+    ],
+)
+def test_to_dict_keeps_once_equal_values(values: list[Any], expected: list[Any], listed: list[Any]) -> None:
+    matches = Matches([Match(i, i + 1, name="n", value=value) for i, value in enumerate(values)])
+
+    converted = matches.to_dict()
+
+    assert repr(converted["n"]) == repr(expected)
+    assert repr(converted.values_list["n"]) == repr(listed)
+
+
+def test_to_dict_keeps_a_value_that_differs_from_itself() -> None:
+    nan = float("nan")
+    matches = Matches([Match(i, i + 1, name="n", value=nan) for i in range(3)])
+
+    converted = matches.to_dict()
+
+    assert len(converted["n"]) == 2
+    assert len(converted.values_list["n"]) == 1
+
+
+class _Size:
+    """
+    Value whose hash differs from the one of an equal value, as the quantities of guessit.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Size) and float(self.text) == float(other.text)
+
+    def __hash__(self) -> int:
+        return hash(self.text)
+
+
+@pytest.mark.parametrize("wrap", [lambda size: size, lambda size: (size,)])
+def test_equal_values_with_other_hashes_are_equal(wrap: Callable[[_Size], Any]) -> None:
+    one, two, equal = _Size("1"), _Size("2"), _Size("1.0")
+    values = [wrap(size) for size in (one, two, equal)]
+
+    converted = Matches([Match(i, i + 1, name="n", value=value) for i, value in enumerate(values)]).to_dict()
+    assert converted["n"] == values[:2]
+    assert len(converted.values_list["n"]) == 2
+
+    same_span = Matches([Match(0, 5, value=value) for value in values])
+    assert len(same_span.conflicting(Match(0, 9))) == 2
+    assert len(same_span.at_span((0, 5))) == 3
+    assert len(same_span.chain_before(5, "")) == 2
+    assert len(same_span.chain_after(0, "")) == 2
+
+    parents = Matches([Match(0, 5, parent=Match(0, 9, value=value)) for value in values])
+    assert len(parents.conflicting(Match(0, 9))) == 2
+
+
+def test_consequences_find_an_equal_value_with_another_hash() -> None:
+    held = [Match(0, 5, value=_Size("2")), Match(0, 5, value=_Size("1"))]
+    given = Match(0, 5, value=_Size("1.0"))
+
+    assert AppendMatch().then(Matches(held), [given], None) == []
+    assert RemoveMatch().then(Matches(held), [given], None) == [held[1]]
+
+
+@pytest.mark.parametrize("one_span", [False, True])
+def test_to_dict_with_details_compares_matches_in_proportion_to_their_number(
+    monkeypatch: pytest.MonkeyPatch, one_span: bool
+) -> None:
+    compared = 0
+    equal_matches = Match.__eq__
+
+    def counting_equal(self: Match, other: object) -> bool:
+        nonlocal compared
+        compared += 1
+        return equal_matches(self, other)
+
+    monkeypatch.setattr(Match, "__eq__", counting_equal)
+    for length in (100, 200):
+        matches = Matches([Match(0 if one_span else i, 200, name="n", value=i // 2) for i in range(length)])
+        compared = 0
+
+        converted = matches.to_dict(details=True)
+
+        assert compared <= 3 * length
+        assert len(converted["n"]) == (length / 2 if one_span else length)

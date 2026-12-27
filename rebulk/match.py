@@ -28,7 +28,7 @@ from typing import (
 from .debug import defined_at
 from .key import Key
 from .loose import ensure_list, filter_index
-from .utils import is_iterable
+from .utils import EqualitySet, hash_or_none, is_iterable
 
 if TYPE_CHECKING:
     from typing_extensions import Self
@@ -108,6 +108,59 @@ class MatchesDict(OrderedDict[str | None, _V]):
         super().__init__()
         self.matches: dict[str | None, list[Match]] = defaultdict(list)
         self.values_list: dict[str | None, list[Any]] = defaultdict(list)
+
+
+class _HeldMatches:
+    """
+    Matches held to tell whether another one equals any of them, comparing it only with those that may be equal to it.
+    """
+
+    def __init__(self, matches: Iterable[Match] = ()) -> None:
+        self._ids: set[int] = set()
+        # Matches whose values are not read yet, and the others by hash of their values, None when one has no hash.
+        self._groups: dict[Any, tuple[list[Match], defaultdict[int | None, list[Match]]]] = {}
+        for match in matches:
+            self.add(match)
+
+    @classmethod
+    def _key(cls, match: Match) -> tuple[Any, ...]:
+        if match.parent is None:
+            return match.start, match.end, match.name
+        return match.start, match.end, match.name, cls._key(match.parent)
+
+    @classmethod
+    def _values(cls, match: Match) -> tuple[Any, ...]:
+        return (match.value,) if match.parent is None else (match.value, cls._values(match.parent))
+
+    def _values_hash(self, match: Match) -> int | None:
+        return hash_or_none(self._values(match))
+
+    def add(self, match: Match) -> None:
+        self._ids.add(id(match))
+        unread, _ = self._groups.setdefault(self._key(match), ([], defaultdict(list)))
+        unread.append(match)
+
+    def __contains__(self, match: Match) -> bool:
+        if id(match) in self._ids:
+            return True
+        if not self._equals_held(match):
+            return False
+        # It is met again at each position of its span.
+        self._ids.add(id(match))
+        return True
+
+    def _equals_held(self, match: Match) -> bool:
+        group = self._groups.get(self._key(match))
+        if group is None:
+            return False
+        unread, by_values = group
+        for held in unread:
+            by_values[self._values_hash(held)].append(held)
+        unread.clear()
+        values_hash = self._values_hash(match)
+        if values_hash is None:
+            return any(match in candidates for candidates in by_values.values())
+        return match in by_values.get(values_hash, ()) or match in by_values.get(None, ())
 
 
 class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
@@ -498,6 +551,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             position = position.start
 
         chain = _BaseMatches._base()
+        held = _HeldMatches()
         position = min(self.max_end, position)
 
         for i in reversed(range(start, position)):
@@ -505,7 +559,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             filtered_matches = [index_match for index_match in index_matches if not predicate or predicate(index_match)]
             if filtered_matches:
                 for chain_match in filtered_matches:
-                    if chain_match not in chain:
+                    if chain_match not in held:
+                        held.add(chain_match)
                         chain.append(chain_match)
             elif not self._is_separator(i, seps):
                 break
@@ -553,6 +608,7 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         if hasattr(position, "end"):
             position = position.end
         chain = _BaseMatches._base()
+        held = _HeldMatches()
 
         end = self.max_end if end is None else min(self.max_end, end)
 
@@ -561,7 +617,8 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             filtered_matches = [index_match for index_match in index_matches if not predicate or predicate(index_match)]
             if filtered_matches:
                 for chain_match in filtered_matches:
-                    if chain_match not in chain:
+                    if chain_match not in held:
+                        held.add(chain_match)
                         chain.append(chain_match)
             elif not self._is_separator(i, seps):
                 break
@@ -707,12 +764,14 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             predicate, index = None, predicate if index is None else index
 
         overlapping = {id(at_match): at_match for i in range(*match.span) for at_match in self.at_index(i)}
-        ret = _BaseMatches._base([match])
+        ret = _BaseMatches._base()
+        held = _HeldMatches([match])
         for at_match in overlapping.values():
-            if at_match not in ret and (not predicate or predicate(at_match)):
+            if at_match not in held and (not predicate or predicate(at_match)):
+                held.add(at_match)
                 ret.append(at_match)
 
-        return filter_index(ret[1:], None, index)
+        return filter_index(ret, None, index)
 
     @overload
     def at_match(self, match: Match, predicate: int) -> Match | None: ...
@@ -755,8 +814,10 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
             predicate, index = None, predicate if index is None else index
 
         merged = self.at_index(span[0], predicate)
+        held = _HeldMatches(merged)
         for marker in self.at_index(max(span[0], span[1] - 1), predicate):
-            if marker not in merged:
+            if marker not in held:
+                held.add(marker)
                 merged.append(marker)
 
         return filter_index(merged, None, index)
@@ -814,16 +875,21 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
         :rtype: dict
         """
         ret: MatchesDict[Any] = MatchesDict()
-        seen_lists: dict[str | None, list[Any]] = defaultdict(list)
+        held: type[_HeldMatches | EqualitySet] = _HeldMatches if details else EqualitySet
+        listed: dict[str | None, _HeldMatches | EqualitySet] = defaultdict(held)
+        seen_lists: dict[str | None, EqualitySet] = defaultdict(EqualitySet)
+        # Items of the lists of the result, once a value is looked for in them.
+        items: dict[str | None, _HeldMatches | EqualitySet] = {}
         for match in sorted(self):
             value = match if details else _copy_list(match.value)
             ret.matches[match.name].append(match)
-            if not enforce_list and value not in ret.values_list[match.name]:
+            if not enforce_list and value not in listed[match.name]:
+                listed[match.name].add(_copy_list(value))
                 ret.values_list[match.name].append(_copy_list(value))
             if isinstance(value, list):
                 if value in seen_lists[match.name]:
                     continue
-                seen_lists[match.name].append(_copy_list(value))
+                seen_lists[match.name].add(_copy_list(value))
             if match.name in ret:
                 if not first_value:
                     if not isinstance(ret[match.name], list):
@@ -831,8 +897,11 @@ class _BaseMatches(MutableSequence):  # type: ignore[type-arg]
                             continue
                         ret[match.name] = [ret[match.name]]
                     else:
-                        if value in ret[match.name]:
+                        if match.name not in items:
+                            items[match.name] = held(ret[match.name])
+                        if value in items[match.name]:
                             continue
+                        items[match.name].add(value)
                     ret[match.name].append(value)
             else:
                 if enforce_list and not isinstance(value, list):

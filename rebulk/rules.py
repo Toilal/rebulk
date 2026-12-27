@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from . import debug
 from .match import Match
 from .toposort import toposort
-from .utils import is_iterable
+from .utils import hash_or_none, is_iterable
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -146,16 +146,32 @@ class Rule(CustomRule):
 
 class _HeldMatches:
     """
-    Matches of a sequence by span, to look one up without comparing it with all the others: equal matches share it.
+    Matches of a sequence with their index, to look one up comparing it only with those that may be equal to it.
     """
 
     def __init__(self, matches: Matches) -> None:
-        self._by_span: defaultdict[tuple[int, int], list[tuple[int, Match]]] = defaultdict(list)
+        self._by_id: defaultdict[int, dict[int, Match]] = defaultdict(dict)
+        # By span, matches not hashed yet, and the others by hash of their name and value, None when they have none.
+        self._groups: dict[Any, tuple[dict[int, Match], defaultdict[int | None, dict[int, Match]]]] = {}
+        # Dict that holds each match in its group.
+        self._holders: dict[int, dict[int, Match]] = {}
         for index, match in enumerate(matches):
             self.add(index, match)
 
+    @staticmethod
+    def _key(match: Match) -> tuple[Any, ...]:
+        # Without the name of the parent, which may be renamed by the consequence while its child is held.
+        return match.span, match.parent.span if match.parent is not None else None
+
+    @staticmethod
+    def _hash(match: Match) -> int | None:
+        return hash_or_none((match.name, match.value))
+
     def add(self, index: int, match: Match) -> None:
-        self._by_span[match.span].append((index, match))
+        self._by_id[id(match)][index] = match
+        unhashed, _ = self._groups.setdefault(self._key(match), ({}, defaultdict(dict)))
+        unhashed[index] = match
+        self._holders[index] = unhashed
 
     def find(self, match: Any) -> tuple[int, Match] | None:
         """
@@ -163,18 +179,28 @@ class _HeldMatches:
         """
         if not isinstance(match, Match):
             return None
-        candidates = self._by_span.get(match.span, [])
-        for index, held in candidates:
-            if held is match:
-                return index, held
-        for index, held in candidates:
-            if held == match:
-                return index, held
-        return None
+        itself = self._by_id.get(id(match))
+        if itself:
+            return next(iter(itself.items()))
+        group = self._groups.get(self._key(match))
+        if group is None:
+            return None
+        unhashed, by_hash = group
+        if len(unhashed) == 1 and not by_hash:
+            ((index, held),) = unhashed.items()
+            return (index, held) if held == match else None
+        for index, held in unhashed.items():
+            self._holders[index] = by_hash[self._hash(held)]
+            self._holders[index][index] = held
+        unhashed.clear()
+        match_hash = self._hash(match)
+        candidates = by_hash.values() if match_hash is None else [by_hash.get(match_hash, {}), by_hash.get(None, {})]
+        firsts = (next(((index, held) for index, held in some.items() if held == match), None) for some in candidates)
+        return min((first for first in firsts if first), key=lambda first: first[0], default=None)
 
     def discard(self, index: int, match: Match) -> None:
-        candidates = self._by_span[match.span]
-        candidates[:] = [candidate for candidate in candidates if candidate[0] != index]
+        del self._by_id[id(match)][index]
+        del self._holders.pop(index)[index]
 
 
 class RemoveMatch(Consequence):
